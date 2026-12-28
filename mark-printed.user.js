@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      4.3
+// @version      5.0
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '4.3';
+  window.__phmpLoader = '5.0';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '4.3' };
+  var bundled = { v: '5.0' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      4.3
+// @version      5.0
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '4.3';
+  var VERSION = '5.0';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -993,7 +993,7 @@
     try { localStorage.setItem(SL.LOG_KEY, JSON.stringify(a.slice(-SL.LOG_MAX))); } catch (e) {}
   }
   function slQ(k) { return slBox.querySelector('[data-sl="' + k + '"]'); }
-  function slMsg(t, color) { var m = slQ('msg'); m.textContent = t; m.style.color = color || '#111'; }
+  function slMsg(t, color) { var m = slQ('msg'); m.textContent = t; m.style.color = color || '#111'; if (ltSheet && color === '#dc2626' && t.indexOf(ltSheet) >= 0) ltMsg(t, color); }
   function slFill(fresh) {
     var sel = slQ('list'), keep = sel.value, names = Object.keys(slData.lists), done = {}, log = slLog(), find = slQ('find').value.trim().toUpperCase();
     var ask = find ? slAsk(find) : null;
@@ -1426,6 +1426,283 @@
     slFill();
   }
 
+  // ===== 5.0: CHIA LIST + GIAO LIST NGAY TRÊN BIGSELLER (bản thử, mặc định ẨN) =====
+  //   Bật trên MỘT máy: mở …/web/order/index.htm#phlists=A (A = chữ của máy đó, mỗi máy một chữ). Tắt: #phlists=off.
+  //   Nơi giữ dữ liệu là BigSeller: tên list, packer, picker nằm trong «ghi chú xuất hàng» của từng đơn (remarkType 2) → xuất file ra được,
+  //   máy khác hay F5 vẫn đọc lại được. Máy này chỉ nhớ thêm số list kế tiếp và nhật ký.
+  //   Không đổi trạng thái đơn, không đánh dấu đã in. Tem vẫn in bằng nút của BigSeller.
+  //   Đơn được chia = kho Bulacan, tab Shipping, CHƯA in tem, chưa có ghi chú. Ghi xong luôn đọc lại từng đơn.
+  var LT = {
+    ON_KEY: 'bssg_lt_pc', SEQ_KEY: 'bssg_lt_seq', LOG_KEY: 'bssg_lt_log_v1', TRACK_KEY: 'bssg_lt_tracks', NAMES_KEY: 'bssg_lt_names',
+    NOTE_URL: '/api/v1/order/sign/batchEdit/remark.json', WAREHOUSE: 22168,
+    HOLD_OVER: 12, HELD_KEY: 'bssg_lt_held_v1',
+    PAUSE_MS: 1200, READBACK_MS: 1500, MAX_PAGES: 40, LOG_MAX: 3000, MISSING_MAX: 0.1,
+    IGNORE: /^(thankyoucard.*|test|.*voucher.*)$/i,      // không phải hàng phải nhặt
+    NAME_RE: /^SL-\d{4}-[A-Z]\d{2,4}$/
+  };
+  window.__bssgLT = LT;
+  var ltBox = null, ltBtn = null, ltPc = '', ltFree = [], ltLists = [], ltOdd = [], ltBusy = false, ltAt = 0, ltTracks = [], ltSheet = '';
+
+  // Mã hàng thật của 1 đơn (combo bóc ra từng món).
+  function ltSkus(row) {
+    var m = {}, it = row.orderItemList || [];
+    for (var i = 0; i < it.length; i++) {
+      var g = it[i].varSkuGroupVoList, parts = it[i].group && g && g.length ? g.map(function (x) { return x.varSku; }) : [it[i].inventorySku || it[i].varSku];
+      for (var k = 0; k < parts.length; k++) if (parts[k] && !LT.IGNORE.test(parts[k])) m[String(parts[k]).trim().toUpperCase()] = 1;
+    }
+    return Object.keys(m).sort();
+  }
+  // Nhóm không trộn với nhau: J&T, STO, và các ký hiệu Phi đang gắn (BULK ORDER…). Còn lại đi chung.
+  function ltGroup(row) {
+    var c = String(row.shippingCarrierName || ''), g = /J&T/i.test(c) ? 'J&T' : /STO\b/i.test(c) ? 'STO' : 'Mixed';
+    var l = (row.labelList || []).map(function (x) { return x.title; }).filter(Boolean).sort();
+    return l.length ? g + ' · ' + l.join(' + ') : g;
+  }
+  // Luật chia (đã đo trên đơn thật, 28/12): trong mỗi nhóm sắp A→Z theo mã hàng thật rồi cắt đủ số đơn. Làm tay được y như vậy.
+  // List lẫn quá HOLD_OVER mã (không phải J&T) được để lại cho đợt sau, mỗi đơn tối đa một lần; đợt cuối ngày thì không để lại.
+  function ltPlan(rows, size, last, held) {
+    var g = {}, make = [], hold = [];
+    rows.forEach(function (r) { var k = ltGroup(r); (g[k] || (g[k] = [])).push({ row: r, skus: ltSkus(r) }); });
+    Object.keys(g).sort().forEach(function (k) {
+      var a = g[k].map(function (o) { return [o.skus.join('\n'), String(o.row.id), o]; });
+      a.sort(function (x, y) { return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : 1; });
+      for (var i = 0; i < a.length; i += size) {
+        var os = a.slice(i, i + size).map(function (x) { return x[2]; }), s = {};
+        os.forEach(function (o) { o.skus.forEach(function (x) { s[x] = 1; }); });
+        var l = { group: k, skus: Object.keys(s), orders: os };
+        var wait = !last && k.indexOf('J&T') !== 0 && l.skus.length > LT.HOLD_OVER && !os.some(function (o) { return held[o.row.id]; });
+        (wait ? hold : make).push(l);
+      }
+    });
+    make.sort(function (a, b) { return a.skus.length - b.skus.length; });      // ít mã giao trước
+    return { make: make, hold: hold };
+  }
+  function ltHeld() {      // đơn đã bị để lại một lần, quên sau 24 giờ
+    var h = ltJson(LT.HELD_KEY, {}), now = Date.now(), out = {};
+    for (var k in h) if (Object.prototype.hasOwnProperty.call(h, k) && now - h[k] < 86400000) out[k] = h[k];
+    return out;
+  }
+
+  function ltNote(row) {
+    var l = row.orderRemarksList || [];
+    for (var i = 0; i < l.length; i++) if (String(l[i].remaType) === '2') return String(l[i].content || '').trim();
+    return '';
+  }
+  function ltParse(note) {
+    var p = note.split('|').map(function (x) { return x.trim(); }), o = { name: p[0], packer: '', picker: '' };
+    for (var i = 1; i < p.length; i++) { var m = /^(Packer|Picker):\s*(.*)$/i.exec(p[i]); if (m) o[m[1].toLowerCase()] = m[2]; }
+    return LT.NAME_RE.test(o.name) ? o : null;
+  }
+  function ltText(name, packer, picker) { return name + (packer ? ' | Packer: ' + packer : '') + (picker ? ' | Picker: ' + picker : ''); }
+  function ltJson(key, def) { try { return JSON.parse(localStorage.getItem(key) || 'null') || def; } catch (e) { return def; } }
+  function ltKeep(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; } }
+  function ltDay() { var d = new Date(); return ('0' + (d.getMonth() + 1)).slice(-2) + ('0' + d.getDate()).slice(-2); }
+  // Số list kế tiếp. Máy mất bộ nhớ thì bắt đầu ở <giờ>01 để không trùng tên với list đã làm trong ngày.
+  function ltNames(n) {
+    var day = ltDay(), s = ltJson(LT.SEQ_KEY, null), from = s ? (s.day === day ? s.n : 0) : new Date().getHours() * 100, out = [];
+    ltLists.forEach(function (l) { var m = new RegExp('^SL-' + day + '-' + ltPc + '(\\d+)$').exec(l.name); if (m) from = Math.max(from, Number(m[1])); });
+    for (var i = 1; i <= n; i++) out.push('SL-' + day + '-' + ltPc + ('0' + (from + i)).slice(from + i > 99 ? -String(from + i).length : -2));
+    if (!ltKeep(LT.SEQ_KEY, { day: day, n: from + n })) throw new Error('Browser storage is full. Nothing was changed.');
+    return out;
+  }
+
+  // Đọc mọi đơn Bulacan chưa in tem ở tab Shipping. Danh sách trôi trong lúc đọc thì lọc trùng theo id.
+  function ltRead(onProg) {
+    var rows = {}, page = 1;
+    function next() {
+      return mpPostRetry(MP.LIST_URL, { status: 'processing', searchType: 'orderNo', searchContent: '', inquireType: 2, timeType: 1, days: '', beginDate: '', endDate: '',
+        historyOrder: 0, packState: '3', hasLable: '', printLabelMark: 0, desc: 0, orderBy: 'orderCreateTime', waveSearchType: 0, allOrder: false,
+        warehouseIdList: [LT.WAREHOUSE], pageNo: page, pageSize: MP.PAGE_SIZE }).then(function (j) {
+        var pg = j && j.data && j.data.page; if (!pg || !pg.rows) throw new Error('BigSeller did not send the order list.');
+        pg.rows.forEach(function (r) { rows[r.id] = r; });
+        var total = Number(pg.totalSize || 0);
+        if (onProg) onProg(Math.min(total, page * MP.PAGE_SIZE), total);
+        if (pg.rows.length && page * MP.PAGE_SIZE < total && page < LT.MAX_PAGES) { page++; return mpSleep(LT.PAUSE_MS).then(next); }
+        return Object.keys(rows).map(function (k) { return rows[k]; });
+      });
+    }
+    return next();
+  }
+  function ltSort(rows) {
+    ltFree = []; ltOdd = []; var by = {};
+    rows.forEach(function (r) {
+      if (Number(r.warehouseId) !== LT.WAREHOUSE || slState(r) !== 'processing' || r.inCancel) { ltOdd.push([r, r.inCancel ? 'Cancel requested' : 'Not ready to pack']); return; }
+      if (mpPrinted(r)) return;
+      var note = ltNote(r), p = note && ltParse(note);
+      if (!r.trackingNo) ltOdd.push([r, 'No tracking number']);
+      else if (!note) { if (ltSkus(r).length) ltFree.push(r); else ltOdd.push([r, 'No product to pick']); }
+      else if (!p) ltOdd.push([r, 'Has another note']);
+      else {
+        var l = by[p.name] || (by[p.name] = { name: p.name, rows: [], packer: '', picker: '' });
+        l.rows.push(r); if (p.packer) { l.packer = p.packer; l.picker = p.picker; }
+      }
+    });
+    ltLists = Object.keys(by).sort().map(function (k) { var l = by[k], s = {}; l.rows.forEach(function (r) { ltSkus(r).forEach(function (x) { s[x] = 1; }); }); l.skus = Object.keys(s).length; l.group = ltGroup(l.rows[0]); return l; });
+    ltAt = Date.now();
+  }
+
+  // Ghi ghi chú rồi ĐỌC LẠI từng đơn. Trả { ok: [id], bad: [[mã, lý do]] }. BigSeller từng báo thành công khi mới xong một phần (bên VN).
+  function ltWrite(rows, text) {
+    var body = rows.map(function (r) { return { orderId: r.id, itemTotalNum: r.itemTotalNum, packageNo: r.packageNo, orderItemList: r.orderItemList, remarkType: 2, content: text, orderNotApproved: false }; });
+    // Không tự gửi lại khi lỗi: đọc lại trước đã, vì lệnh có thể đã ghi xong.
+    return mpPost(LT.NOTE_URL, body).catch(function (e) { return { err: e.message }; }).then(function (res) {
+      return mpSleep(LT.READBACK_MS).then(function () { return ltLook(rows); }).then(function (now) {
+        var out = { ok: [], bad: [] };
+        rows.forEach(function (r) { var x = now[r.id]; if (x && ltNote(x) === text) out.ok.push(r.id); else out.bad.push([r.trackingNo, x ? 'note is "' + ltNote(x) + '"' : 'not found']); });
+        out.err = res && res.err; return out;
+      });
+    });
+  }
+  function ltLook(rows) {
+    return mpLookup(rows.map(function (r) { return r.trackingNo; }), null, 'all').then(function (res) { return res.rows; });
+  }
+
+  function ltQ(k) { return ltBox.querySelector('[data-lt="' + k + '"]'); }
+  function ltMsg(t, color) { var m = ltQ('msg'); m.textContent = t; m.style.color = color || '#111'; }
+  function ltLock(v) { ltBusy = mpBusy = v; ['make', 'give', 'read'].forEach(function (k) { ltQ(k).disabled = v; ltQ(k).style.opacity = v ? .5 : 1; }); mpRefresh(); }
+  function ltRun(fn) {
+    if (ltBusy) return;
+    if (mpBusy || slBusy || slWait) { ltMsg('Another job is still running. Please wait.', '#b45309'); return; }
+    mpStop = false; ltLock(true);
+    return Promise.resolve().then(fn).catch(function (e) { ltMsg('STOPPED: ' + e.message, '#dc2626'); }).then(function () { ltLock(false); ltDraw(); });
+  }
+  function ltReload() { ltMsg('Reading orders…'); return ltRead(function (a, b) { ltMsg('Reading orders… ' + a + ' / ' + b); }).then(function (r) { ltSort(r); ltMsg(''); }); }
+
+  function ltDraw() {
+    var wait = ltLists.filter(function (l) { return !l.packer; }), mine = wait.filter(function (l) { return l.name.split('-')[2].charAt(0) === ltPc; }), sel = ltQ('list'), was = sel.value;
+    var why = {}; ltOdd.forEach(function (x) { why[x[1]] = (why[x[1]] || 0) + 1; });
+    ltQ('left').textContent = ltAt ? ltFree.length + ' orders not in a list yet.' + Object.keys(why).map(function (k) { return ' ' + k + ': ' + why[k] + '.'; }).join('') : '';
+    sel.innerHTML = '';
+    mine.concat(wait.filter(function (l) { return mine.indexOf(l) < 0; })).forEach(function (l) {
+      var o = document.createElement('option'); o.value = l.name;
+      o.textContent = l.name + '  ·  ' + l.rows.length + ' orders  ·  ' + l.skus + ' products  ·  ' + l.group + (mine.indexOf(l) < 0 ? '  (other PC)' : '');
+      sel.appendChild(o);
+    });
+    if (wait.some(function (l) { return l.name === was; })) sel.value = was;
+    ltQ('wait').textContent = ltAt ? mine.length + ' lists waiting' : 'Press Refresh to read the orders.';
+    var given = ltLists.filter(function (l) { return l.packer; });
+    ltQ('given').textContent = given.length ? 'Given, labels not printed yet: ' + given.map(function (l) { return l.name + ' (' + l.packer + ')'; }).join(', ') : '';
+    ltQ('copy').style.display = ltTracks.length ? '' : 'none';
+    var dl = ltQ('names'); dl.innerHTML = ''; ltJson(LT.NAMES_KEY, []).forEach(function (n) { var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+  }
+
+  function ltMake() {
+    var size = Number(ltQ('size').value), max = Math.max(1, Math.min(500, Number(ltQ('max').value) || 1));
+    return ltRun(function () {
+      var plan, names, held, note = '', i = 0, done = 0, left = [], last = ltQ('last').checked;
+      return ltReload().then(function () {                       // luôn đọc lại ngay trước khi chia
+        if (!ltFree.length) throw new Error('No new orders. Nothing was changed.');
+        held = ltHeld();
+        var all = ltPlan(ltFree, size, last, held); plan = all.make.slice(0, max);
+        if (all.hold.length) {
+          var n = 0; all.hold.forEach(function (l) { l.orders.forEach(function (o) { n++; held[o.row.id] = Date.now(); }); });
+          if (!ltKeep(LT.HELD_KEY, held)) throw new Error('Browser storage is full. Nothing was changed.');
+          note = '\n' + n + ' mixed orders wait for the next round.';
+        }
+        if (!plan.length) throw new Error('Only mixed orders are left.' + note + '\nTick "Last round today" to make them now.');
+        names = ltNames(plan.length);
+        function next() {
+          if (i >= plan.length) return;
+          var x = plan[i], nm = names[i]; i++;
+          ltMsg('Making list ' + i + ' of ' + plan.length + '…');
+          return ltWrite(x.orders.map(function (o) { return o.row; }), nm).then(function (r) {
+            done += r.ok.length; left = left.concat(r.bad);
+            if (r.bad.length > x.orders.length * LT.MISSING_MAX) throw new Error(nm + ': ' + r.bad.length + ' of ' + x.orders.length + ' orders were not saved.' + (r.err ? ' BigSeller: ' + r.err : '') + '\nPress Refresh. Only saved orders are in lists.');
+            return mpSleep(LT.PAUSE_MS).then(next);
+          });
+        }
+        return next();
+      }).then(function () { return ltReload(); }).then(function () {
+        ltMsg('Done. ' + names.length + ' lists, ' + done + ' orders.' + (left.length ? '\n' + left.length + ' orders were not saved and are still free.' : '') + note, left.length ? '#b45309' : '#16a34a');
+      });
+    });
+  }
+
+  function ltGive() {
+    var name = ltQ('list').value, packer = ltClean(ltQ('packer').value), picker = ltClean(ltQ('picker').value), l = ltLists.filter(function (x) { return x.name === name; })[0];
+    if (ltBusy) return;
+    if (!l) { ltMsg('No list waiting. Press Refresh.', '#dc2626'); return; }
+    if (!packer) { ltMsg('Choose the packer first.', '#dc2626'); ltQ('packer').focus(); return; }
+    if (mpBusy || slBusy || slWait) { ltMsg('Another job is still running. Please wait.', '#b45309'); return; }
+    var w = slTab(); if (!w) { ltMsg('Chrome blocked the new tab. Allow pop-ups for bigseller.com.', '#dc2626'); return; }
+    try { w.document.body.textContent = 'Preparing ' + name + '…'; } catch (e) {}
+    var opened = false;
+    return ltRun(function () {
+      var use = [], gone = [];
+      ltMsg('Checking ' + name + '…');
+      return ltLook(l.rows).then(function (now) {
+        l.rows.forEach(function (r) {
+          var x = now[r.id], p = x && ltParse(ltNote(x)), st = x ? slState(x) : '';
+          if (p && p.packer) throw new Error(name + ' was already given to ' + p.packer + '. Press Refresh.');
+          if (!x) gone.push([r.trackingNo, 'not found']);
+          else if (st !== 'processing' || x.inCancel) gone.push([r.trackingNo, SL.DEAD[st] || (x.inCancel ? 'Cancel requested' : SL.TODO[st] || SL.DONE[st] || st)]);
+          else if (!p || p.name !== name) gone.push([r.trackingNo, 'moved to another list']);
+          else use.push(x);
+        });
+        if (!use.length) throw new Error('No orders left in ' + name + '.');
+        if (gone.some(function (x) { return x[1] === 'not found'; }) && gone.length > l.rows.length * LT.MISSING_MAX) throw new Error(gone.length + ' of ' + l.rows.length + ' orders are missing. Press Refresh and try again.');
+        ltMsg('Saving names on ' + use.length + ' orders…');
+        return ltWrite(use, ltText(name, packer, picker));
+      }).then(function (r) {
+        if (r.bad.length) throw new Error('Names were saved on ' + r.ok.length + ' of ' + use.length + ' orders.' + (r.err ? ' BigSeller: ' + r.err : '') + '\nNot printed. Fix these first: ' + r.bad.map(function (x) { return x[0]; }).join(', '));
+        var qty = 0, combo = false;
+        use.forEach(function (x) { (x.orderItemList || []).forEach(function (it) { qty += Number(it.quantity) || 0; if (it.group) combo = true; }); });
+        var log = ltJson(LT.LOG_KEY, []); log.push([new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19), name, packer, picker, use.length, l.skus, qty, l.group]);
+        ltKeep(LT.LOG_KEY, log.slice(-LT.LOG_MAX));
+        var nm = ltJson(LT.NAMES_KEY, []); [packer, picker].forEach(function (n) { if (n && nm.indexOf(n) < 0) nm.push(n); }); ltKeep(LT.NAMES_KEY, nm.sort());
+        ltTracks = use.map(function (x) { return x.trackingNo; });
+        try { sessionStorage.setItem(LT.TRACK_KEY, ltTracks.join('\n')); } catch (e) {}      // trang tự F5 vẫn copy được
+        l.packer = packer; l.picker = picker;
+        opened = true; ltSheet = name;      // tờ in hỏng thì khung Lists cũng phải báo đỏ
+        slOpen(w, { name: name, picker: picker, packer: packer, total: l.rows.length, last: ltTracks[ltTracks.length - 1], done: [], diff: [], dead: gone,
+          todo: use.map(function (x) { return { ids: [x.id], qty: (x.orderItemList || []).reduce(function (a, it) { return a + (Number(it.quantity) || 0); }, 0), combo: combo }; }), lines: gone.concat([0]).map(function () { return 'Made from BigSeller orders.'; }) }, false);
+        ltQ('packer').value = '';
+        ltMsg(name + ' is given to ' + packer + '. ' + use.length + ' orders.' + (gone.length ? '\n' + gone.length + ' not on the sheet (see the note on it).' : '') + '\nNow print the labels: press Copy tracking numbers, paste in the BigSeller search box, then print.', '#16a34a');
+      });
+    }).then(function () { if (!opened) { try { w.close(); } catch (e) {} } });
+  }
+  function ltClean(s) { return String(s || '').replace(/[|\r\n]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60); }
+  function ltCsv() {
+    var q = function (v) { v = String(v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+    var t = [['Time', 'List', 'Packer', 'Picker', 'Orders', 'Products', 'Items', 'Group']].concat(ltJson(LT.LOG_KEY, [])).map(function (r) { return r.map(q).join(','); }).join('\r\n');
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + t], { type: 'text/csv' })); a.download = 'lists-' + ltPc + '-' + ltDay() + '.csv'; a.click();
+  }
+
+  function ltBuild() {
+    var m = /#phlists=(off|[A-Za-z])$/.exec(location.hash);
+    try {
+      if (m && m[1] === 'off') localStorage.removeItem(LT.ON_KEY); else if (m) localStorage.setItem(LT.ON_KEY, m[1].toUpperCase());
+      ltPc = localStorage.getItem(LT.ON_KEY) || '';
+    } catch (e) {}
+    if (m) history.replaceState(null, '', location.pathname + location.search);
+    if (ltBox) { ltBox.remove(); ltBtn.remove(); ltBox = ltBtn = null; }
+    if (!/^[A-Z]$/.test(ltPc)) return;
+    try { ltTracks = (sessionStorage.getItem(LT.TRACK_KEY) || '').split('\n').filter(Boolean); } catch (e) {}
+    ltBtn = mpEl('div', 'position:fixed;left:300px;bottom:14px;z-index:2147483600;background:#7c2d12;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Lists (test)');
+    ltBtn.setAttribute('data-bssg', 'lt-btn');
+    ltBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:480px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #7c2d12;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
+    ltBox.setAttribute('data-bssg', 'lt-box');
+    var inp = 'width:100%;box-sizing:border-box;font-family:inherit;font-size:15px;padding:6px 8px;margin-top:2px', big = ';display:block;width:100%;font-size:17px;padding:9px;margin:8px 0 0';
+    ltBox.innerHTML = '<div style="font-weight:700;font-size:16px">Lists · PC ' + ltPc + ' <span style="float:right;cursor:pointer;font-size:18px" data-lt="close">&times;</span></div>' +
+      '<div data-lt="left" style="margin:4px 0"></div>' +
+      '<div style="display:flex;gap:8px;align-items:end"><label style="flex:1">Orders per list<select data-lt="size" style="' + inp + '"><option>50</option><option selected>100</option><option>200</option></select></label>' +
+      '<label style="flex:1">How many lists<input data-lt="max" type="number" min="1" max="500" value="1" style="' + inp + '"></label></div><label style="display:block;margin-top:4px"><input type="checkbox" data-lt="last"> Last round today (do not hold mixed orders)</label><div data-lt="b1"></div>' +
+      '<div style="border-top:1px solid #e5e7eb;margin-top:12px;padding-top:8px"><b data-lt="wait"></b><select data-lt="list" style="' + inp + '"></select>' +
+      '<div style="display:flex;gap:8px;margin-top:4px"><label style="flex:1">Packer<input data-lt="packer" list="bssg-lt-names" autocomplete="off" style="' + inp + '"></label>' +
+      '<label style="flex:1">Picker<input data-lt="picker" list="bssg-lt-names" autocomplete="off" style="' + inp + '"></label></div><datalist id="bssg-lt-names" data-lt="names"></datalist><div data-lt="b2"></div></div>' +
+      '<div data-lt="msg" style="margin-top:8px;white-space:pre-wrap;font-weight:600"></div><div data-lt="b3"></div><div data-lt="given" style="font-size:12px;color:#b45309;margin-top:6px"></div>' +
+      '<div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + ' · test</div>';
+    function btn(at, key, label, fn, css) { var b = mpButton(label, true); b.style.cssText += css || ''; b.setAttribute('data-lt', key); b.addEventListener('click', fn); ltQ(at).appendChild(b); }
+    btn('b1', 'make', 'Make lists', ltMake, big + ';background:#7c2d12;border-color:#7c2d12');
+    btn('b2', 'give', 'Give list and print', ltGive, big);
+    btn('b3', 'copy', 'Copy tracking numbers', function () { navigator.clipboard.writeText(ltTracks.join('\n')).then(function () { ltMsg(ltTracks.length + ' tracking numbers copied.', '#16a34a'); }, function () { ltMsg('Could not copy. Click the page and try again.', '#dc2626'); }); });
+    btn('b3', 'read', 'Refresh', function () { ltRun(ltReload); });
+    btn('b3', 'csv', 'Save log', ltCsv);
+    ltQ('close').addEventListener('click', function () { ltBox.style.display = 'none'; });
+    ltBtn.addEventListener('click', function () { var o = ltBox.style.display === 'none'; ltBox.style.display = o ? 'block' : 'none'; if (o) { mpBox.style.display = 'none'; if (slBox) slBox.style.display = 'none'; ltDraw(); } });
+    document.body.appendChild(ltBtn); document.body.appendChild(ltBox); ltDraw();
+  }
+
   function mpInit() {
     if (!/\/web\/order\//.test(location.pathname)) return;
     if (!document.body) { setTimeout(mpInit, 300); return; }
@@ -1433,6 +1710,7 @@
     mpRefresh();
     upLink(mpBox);
     try { slBuild(); upLink(slBox); slFromLink(); window.addEventListener('hashchange', slFromLink); } catch (e) { console.error('[Sort Guard] Summary list', e); }
+    try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
   }
 
   setInterval(tick, 400);

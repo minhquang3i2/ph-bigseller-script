@@ -16,11 +16,21 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 - A sheet with a red **STOP** line is not complete. Do not use it, print again.
 - Keep the BigSeller Orders tab open until the sheet is printed.
 
+## Lists (test, hidden)
+
+Splits new orders into lists and gives a list to a packer, without the Pickup file. The button shows only on a computer that opened the Orders page once with `#phlists=A` at the end (use another letter on each computer). `#phlists=off` hides it again.
+
+1. **Make lists**: takes orders with no label printed and no pick note, sorts them by product, and writes the list name in the BigSeller pick note.
+2. **Give list and print**: writes the packer and picker in the pick note of every order, reads every order back, then prints the summary list. If one order was not saved, nothing is printed.
+3. Print the labels with BigSeller's own button.
+
+If the script is down: filter orders with no label printed, sort by Merchant SKU, select one page of 100, then Bulk Action > edit pick note > fill all.
+
 ## For developers
 
 - `core.js` holds all the features. Edit this file. `mark-printed.user.js` is the file people install: a small loader with a copy of `core.js` inside. It is built, do not edit it by hand.
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_summary_list.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.
