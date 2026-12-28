@@ -1930,9 +1930,9 @@
   function psTitleHtml(job, f, good) {
     var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), at = psNow(), blank = '______________';
     function big(t, max) { return '<div style="font-size:' + Math.min(max, 88 / (t.length * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.05;white-space:nowrap">' + escapeHtml(t) + '</div>'; }
-    function row(k, v) { return '<div style="font-size:4mm;margin-top:2.5mm">' + k + '</div><div style="font-size:' + Math.min(9, 88 / (Math.max(1, v.length) * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden">' + escapeHtml(v) + '</div>'; }
+    function row(k, v) { return '<div style="font-size:4mm;margin-top:1.5mm">' + k + '</div><div style="font-size:' + Math.min(7.5, 88 / (Math.max(1, v.length) * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden">' + escapeHtml(v) + '</div>'; }
     return '<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(name) + '</title><style>@page{size:4in 6in;margin:0}html,body{margin:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}</style></head><body>' +
-      '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 34) : big(name, 30)) +
+      '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 30) : big(name, 30)) +
       '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + psCount(job, good) + '</div>' +
       '<div style="font-size:4mm">' + escapeHtml(psSum(job, good)) + '</div>' + row('Picker', who.picker || blank) + row('Packer', who.packer || blank) + row('Printed', at) +
       '<div style="display:flex;align-items:center;gap:6mm;margin-top:4mm">' + qrSvg(code, 'width:27mm;height:27mm;flex:none') + '<b style="font-size:5mm">' + escapeHtml(code) + '</b></div></div></body></html>';

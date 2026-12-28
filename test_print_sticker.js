@@ -132,6 +132,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   check('sticker tiêu đề: tên, số tem, mã', !!h && h.includes(T) && /5 stickers/.test(h) && h.includes('SL2612280001'));
   const w = await ctx.newPage(); await w.setContent(h); await w.setViewportSize({ width: 384, height: 576 }); await w.screenshot({ path: '/tmp/ps_title.png' });
   check('vừa đúng 1 tem', (await w.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b/g).length === 1);
+  check('mã QR không bị cắt', await w.evaluate(() => { const s = document.querySelector('svg').getBoundingClientRect(), d = document.body.firstElementChild.getBoundingClientRect(); return s.height > 90 && s.bottom < d.bottom - 10; }));
   await w.screenshot({ path: '/tmp/ps_title.png' }); await w.close();
   await p.screenshot({ path: '/tmp/ps.png' });
   // có print-helper: plugin xuất PDF từng list, ba máy in chạy cùng lúc
