@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      4.0
+// @version      4.1
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '4.0';
+  var VERSION = '4.1';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -280,7 +280,23 @@
   window.__bssgMP = MP;   // để test / chỉnh tay khi cần
   var mpBox = null, mpBtn = null, mpBusy = false, mpStop = false, mpFound = null, mpArm = 0;
 
-  function mpSleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // 4.1: tab BigSeller nằm sau tab khác thì Chrome hãm setTimeout (có lúc 1 phút mới chạy 1 lần) → hẹn giờ thêm bằng Worker (không bị hãm).
+  // Cái nào tới trước thì chạy, chỉ chạy 1 lần. Không tạo được Worker thì vẫn còn setTimeout.
+  var bgWorker = null, bgSeq = 0, bgWait = {};
+  function bgTimer(ms, fn) {
+    var id = ++bgSeq;
+    bgWait[id] = function () { delete bgWait[id]; fn(); };
+    function fire() { if (bgWait[id]) bgWait[id](); }
+    setTimeout(fire, ms);
+    try {
+      if (!bgWorker) {
+        bgWorker = new Worker(URL.createObjectURL(new Blob(['onmessage=function(e){setTimeout(function(){postMessage(e.data[0])},e.data[1])}'], { type: 'text/javascript' })));
+        bgWorker.onmessage = function (e) { if (bgWait[e.data]) bgWait[e.data](); };
+      }
+      bgWorker.postMessage([id, ms]);
+    } catch (e) {}
+  }
+  function mpSleep(ms) { return new Promise(function (r) { bgTimer(ms, r); }); }
 
   function mpParse(text) {
     var parts = String(text || '').split(/[\s,;|]+/);
@@ -713,7 +729,7 @@
     DEAD: { canceled: 'Canceled', cancelled: 'Canceled', 'in cancel': 'Cancel requested', voided: 'Voided', unpaid: 'Unpaid' }
   };
   window.__bssgSL = SL;
-  var slBox = null, slBtn = null, slData = { lists: {}, people: {} }, slPlan = null, slBusy = false, slLoading = null, slEdit = '', slOldOk = 0;
+  var slBox = null, slBtn = null, slData = { lists: {}, people: {} }, slPlan = null, slBusy = false, slWait = '', slLoading = null, slEdit = '', slOldOk = 0;
 
   // TSV của Google Sheets: ô có xuống dòng được bọc "…", dấu " bên trong viết thành "".
   function slRows(text) {
@@ -901,11 +917,11 @@
   }
   function slBtnState() {
     var b = slQ('print'), name = slQ('list').value, plan = slPlan && slPlan.name === name;
-    b.disabled = slBusy || !name;
+    b.disabled = slBusy || !!slWait || !name;
     b.style.opacity = b.disabled ? '.45' : '1';
     b.style.background = plan ? '#fff' : '#1d4ed8';
     b.style.color = plan ? '#1d4ed8' : '#fff';
-    b.textContent = slBusy ? 'Checking…' : plan ? 'CHECK AGAIN' : 'PRINT';
+    b.textContent = slBusy ? 'Checking…' : slWait ? 'Opening ' + slWait + '…' : plan ? 'CHECK AGAIN' : 'PRINT ' + name;
     slQ('check').style.display = plan && !slBusy ? 'block' : 'none';
   }
   function slPlanClear() { slPlan = null; if (slBox) { slQ('check').innerHTML = ''; slBtnState(); } }
@@ -1035,12 +1051,16 @@
     return out.join('. ');
   }
   function slWatch(w, job) {
-    var t0 = Date.now(), logged = false;
-    var t = setInterval(function () {
+    var t0 = Date.now(), logged = false, stop = false;
+    slWait = job.name; slBtnState();
+    function free() { if (slWait === job.name) { slWait = ''; slBtnState(); } }
+    function tick() {
+      if (stop) return;
+      bgTimer(logged ? 1000 : SL.STAMP_EVERY_MS, tick);
       try {
-        if (w.closed) { clearInterval(t); if (!logged) slMsg(job.name + ': the sheet was closed before it was ready. Not printed.', '#dc2626'); return; }
+        if (w.closed) { stop = true; free(); if (!logged) slMsg(job.name + ': the sheet was closed before it was ready. Not printed.', '#dc2626'); return; }
         if (!logged && Date.now() - t0 > 60000) {
-          t0 = Infinity;
+          t0 = Infinity; free();
           slMsg(job.name + ' did not open. Close that tab and print again.', '#dc2626');
         }
         if (!/summaryList\.htm/.test(w.location.pathname)) return;
@@ -1049,10 +1069,11 @@
           logged = true;
           job.bad = slSheetBad(doc, job);
           if (!job.bad) slLogAdd({ list: job.name, bs: no, orders: job.found, at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19) });
-          slFill();
+          free();
+          if (job.bad) slFill(); else slNext(job.name);
           if (job.bad) slMsg(job.name + ': STOP. ' + job.bad + '. Do not use this sheet. Print again.', '#dc2626');
           else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.picker ? '' : '\nNo picker name in PACKER.'), job.picker ? '#16a34a' : '#b45309');
-          if (job.auto && !job.bad) setTimeout(function () { try { w.focus(); w.print(); } catch (e2) { slMsg('Press Ctrl+P in the new tab to print ' + job.name + '.', '#b45309'); } }, 600);
+          if (job.auto && !job.bad) bgTimer(300, function () { try { w.focus(); w.print(); } catch (e2) { slMsg('Press Ctrl+P in the new tab to print ' + job.name + '.', '#b45309'); } });
         }
         if (job.bad && !doc.querySelector('[data-bssg="sl-stop"]') && doc.querySelector('[data-bssg="sl-stamp"]')) {
           var x = doc.createElement('div');
@@ -1062,7 +1083,8 @@
           doc.querySelector('[data-bssg="sl-stamp"]').insertBefore(x, doc.querySelector('[data-bssg="sl-stamp"]').firstChild);
         }
       } catch (e) {}
-    }, SL.STAMP_EVERY_MS);
+    }
+    tick();
   }
   function slTab() {
     // Mở cửa sổ ngay trong cú bấm, nếu chờ tìm đơn xong mới mở thì Chrome chặn popup.
@@ -1074,7 +1096,7 @@
   // Đọc list từ file + tìm đơn ở mọi tab + so. Khớp hết thì in luôn, có gì lệch thì dừng và hiện ra.
   function slPrint() {
     var name = slQ('list').value;
-    if (slBusy) return;
+    if (slBusy || slWait) return;
     if (!name || !slData.lists[name]) { slMsg('List not found. Check the number.', '#dc2626'); return; }
     if (mpBusy) { slMsg('Mark printed is still running. Please wait.', '#b45309'); return; }
     var w = slTab(); if (!w) return;
@@ -1138,7 +1160,7 @@
       b.style.cssText += ';background:' + color + ';border-color:' + color + ';font-size:15px;padding:8px 12px';
       b.setAttribute('data-sl', key);
       b.addEventListener('click', function () {
-        if (slBusy || mpBusy || slPlan !== p) return;
+        if (slBusy || slWait || mpBusy || slPlan !== p) return;
         if (Date.now() - p.at > SL.PLAN_MS) { slPrint(); return; }
         p.picker = slQ('picker').value.trim(); p.packer = slQ('packer').value.trim();
         var w = slTab(); if (w) slOpen(w, p, withDone);
@@ -1168,12 +1190,16 @@
     slWatch(w, job);
     slPlanClear();
     slMsg('Opening ' + job.name + '…');
+  }
+  // Tờ in ra đủ rồi mới nhảy sang list kế tiếp CÙNG NGÀY. Nhảy sớm thì bấm PRINT lần nữa sẽ in nhầm list (anh gặp 28/12).
+  // Bỏ ô tìm, không thì tìm «74» sẽ nhảy sang list 74 của hôm trước. Hết ngày, hoặc người dùng đã chọn list khác, thì đứng yên.
+  function slNext(name) {
+    if (slQ('list').value !== name) { slFill(); return; }
     slEdit = '';
-    // Sẵn list kế tiếp CÙNG NGÀY (bỏ ô tìm, không thì tìm «74» sẽ nhảy sang list 74 của hôm trước). Hết ngày thì đứng yên.
     slQ('find').value = ''; slFill();
-    var sel = slQ('list'), nx = null, day = /-\d{4}-/.exec(job.name);
-    for (var o = 0; o < sel.options.length - 1; o++) if (sel.options[o].value === job.name) nx = sel.options[o + 1].value;
-    sel.value = nx && day && nx.indexOf(day[0]) >= 0 ? nx : job.name;
+    var sel = slQ('list'), nx = null, day = /-\d{4}-/.exec(name);
+    for (var o = 0; o < sel.options.length - 1; o++) if (sel.options[o].value === name) nx = sel.options[o + 1].value;
+    sel.value = nx && day && nx.indexOf(day[0]) >= 0 ? nx : name;
     slInfo();
   }
 

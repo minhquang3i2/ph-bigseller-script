@@ -140,6 +140,18 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   await p3.goto('about:blank'); await p3.goto(O + '#phcode=' + 'B'.repeat(30) + '.' + KEY); await p3.waitForTimeout(400);
   check('link lạ không đổi được Web app', /already set up/.test(await m3()) && (await p3.evaluate(() => localStorage.bssg_sl_conn_v1)).includes(DEP));
   await p3.reload(); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
+  // 4.1: Chrome hãm hẹn giờ của tab nằm sau (giả: mọi setTimeout thành 60 s) → bấm 1 lần vẫn ra tờ in; bấm dồn không in nhầm list kế
+  { const p6 = await ctx.newPage(); gsMode = ''; await p6.addInitScript({ content: fs.readFileSync(SCRIPT, 'utf8') });
+    await p6.goto('https://www.bigseller.com/web/order/index.htm?status=processing'); await p6.waitForTimeout(400);
+    await p6.click('[data-bssg="sl-btn"]'); await p6.waitForTimeout(700); await p6.selectOption('[data-sl="list"]', 'SL-0101-2');
+    check('nút ghi rõ tên list sẽ in', (await p6.textContent('[data-sl="print"]')) === 'PRINT SL-0101-2');
+    await p6.evaluate(() => { const o = window.setTimeout; window.setTimeout = (f, ms) => o(f, ms > 50 ? 60000 : ms); });
+    const n6 = ctx.pages().length, t6 = Date.now(), [w6] = await Promise.all([ctx.waitForEvent('page'), p6.click('[data-sl="print"]')]);
+    const seen = new Set(); while (Date.now() - t6 < 4000 && !(await w6.evaluate(() => window.__printed).catch(() => 0))) { seen.add(await p6.textContent('[data-sl="print"]') + '|' + await p6.inputValue('[data-sl="list"]')); await p6.evaluate(() => document.querySelector('[data-sl="print"]').click()); await new Promise(r => { const e = Date.now() + 40; (function k() { Date.now() > e ? r() : setImmediate(k); })(); }); if ([...seen].some(x => /PRINT SL-0101-10/.test(x))) break; }
+    await new Promise(r => { const o = Date.now() + 700; (function k() { Date.now() > o ? r() : setImmediate(k); })(); });
+    check('tab bị hãm: bấm 1 lần, tự in 1 lần', (await w6.evaluate(() => window.__printed)) === 1, (Date.now() - t6) + ' ms');
+    check('đang mở tờ: khoá nút, giữ nguyên list', [...seen].some(x => x === 'Opening SL-0101-2…|SL-0101-2'), [...seen].join(' ; '));
+    check('ra tờ rồi mới sang list kế', (await p6.inputValue('[data-sl="list"]')) === 'SL-0101-10'); await p6.close(); }
   // 3.7: link riêng «cài + nối»: chạy đúng thân script mà Web app trả về, và ô dán cũng nhận link này
   const c4 = await b.newContext(); await c4.route('**/*', r => /script\.google/.test(r.request().url()) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} }) }) : r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
   const p4 = await c4.newPage(), core = fs.readFileSync(SCRIPT, 'utf8'); await p4.goto(O); await p4.evaluate(core);
