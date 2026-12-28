@@ -34,7 +34,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     if (/operate\/log/.test(u)) {
       const id = +new URL(u).searchParams.get('id'); logs++; if (r.request().headers().language !== 'en_US') bad.push('log không tiếng Anh'); if (P.logFail-- > 0) return J({ code: -1, msg: 'busy' });
       const L = [{ contentKey: 'Print Summary List', operateDate: '28/12/2026 23:02:06', userName: 'admin@1' }, { contentKey: 'Mark as shipping label printed successfully', operateDate: '28/12/2026 22:23:27', userName: 'admin@1' }];
-      if (printed.has(id)) L.unshift({ contentKey: 'Auto mark as shipping label printed successfully', operateDate: '28/12/2026 23:56:27', userName: 'printer_a@5XK1' });
+      if (printed.has(id)) L.unshift({ contentKey: 'Auto mark as shipping label printed successfully', operateDate: id % 2 ? '28 Dec 2026 23:56:27' : '28 Dec 2026 23:50:01', userName: 'printer_a@5XK1' });
       return J({ code: 0, data: [{ orderId: id, orderStatus: 'x', logs: L }] });
     }
     if (/confirmLabelPrint/.test(u)) { marks.push(q.get('markCode') + ':' + q.get('orderIds')); return J({ code: 0 }); }
@@ -81,7 +81,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   check('đã Mark printed lúc upload → vẫn in, không hỏi; plugin tự đánh dấu nên không đánh dấu thêm', !marks.length && (await top()).startsWith(`ok|✓ SL-${T}-1`), await top());
   check('ô quét trống, vẫn đang chọn', await p.$eval('[data-ps-slot="0"] input', e => e.value === '' && document.activeElement === e));
   await scan('SL2612280001'); await idle();
-  check('quét lại → dừng', jobs.length === 1 && /^stop.*ALREADY PRINTED: all 5 stickers. Last: 28\/12\/2026 23:56 by printer_a. On this computer: Printer 1, /.test(await top()), await top());
+  check('quét lại → dừng', jobs.length === 1 && /^stop.*ALREADY PRINTED: all 5 stickers. Last: 28 Dec 2026 23:56 by printer_a. On this computer: Printer 1, /.test(await top()), await top());
   await btn('Print all 5 again'); check('bấm in lại → in đủ', jobs.length === 2 && jobs[1].ids.length === 5);
   // ba list, ba máy in, lúc plugin còn đang bận list của tab khác
   P.other = 3; printed.clear(); jobs.length = 0;

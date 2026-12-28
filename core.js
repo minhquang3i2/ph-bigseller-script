@@ -1129,12 +1129,13 @@
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" style="display:block;' + css + '">' + r + '</svg>';
   }
   // BigSeller vẽ mã vạch dài của số SL → ẩn đi, thay bằng QR cùng nội dung. Không thấy mã vạch hay số SL thì để nguyên tờ của BigSeller.
-  function slQr(head, sl) {
+  function slQr(head, sl, no) {
     var c = head.querySelector('canvas'), d;
     if (!c || !sl || head.querySelector('[data-bssg="sl-qr"]')) return;
     d = head.ownerDocument.createElement('div'); d.setAttribute('data-bssg', 'sl-qr'); d.style.cssText = 'padding:14px 14px 8px;display:inline-block;background:#fff';
     d.innerHTML = qrSvg(sl, 'width:168px;height:168px');
     c.style.display = 'none'; c.parentNode.insertBefore(d, c);
+    no.style.cssText += ';font-size:28px;font-weight:700;line-height:1.1';      // máy quét không đọc được thì gõ số này
   }
   // Khung tên list, chèn trên cùng tờ in. Gọi lại nhiều lần vẫn chỉ có 1 khung (F5 trang in thì chèn lại).
   function slStamp(doc, job) {
@@ -1162,7 +1163,7 @@
     }
     var els = head.querySelectorAll('div,span,p');
     for (var i = 0; i < els.length; i++) {
-      if (!els[i].children.length && /^SL\d{8,}$/.test((els[i].textContent || '').trim())) { slQr(head, els[i].textContent.trim()); return els[i].textContent.trim(); }
+      if (!els[i].children.length && /^SL\d{8,}$/.test((els[i].textContent || '').trim())) { slQr(head, els[i].textContent.trim(), els[i]); return els[i].textContent.trim(); }
     }
     return '';
   }
@@ -1771,9 +1772,14 @@
   function psWhen(hist, job) {
     var last = null; Object.keys(hist).forEach(function (k) { hist[k].forEach(function (h) { if (!last || psTime(h.at) > psTime(last.at)) last = h; }); });
     var here = psLog().filter(function (x) { return x.list === job.name || (x.sl && x.sl === job.sl); }).pop();
-    return (last ? ' Last: ' + last.at.slice(0, 16) + ' by ' + last.who + '.' : '') + (here ? ' On this computer: Printer ' + here.p + ', ' + here.at + '.' : '');
+    return (last ? ' Last: ' + last.at.replace(/:\d\d$/, '') + ' by ' + last.who + '.' : '') + (here ? ' On this computer: Printer ' + here.p + ', ' + here.at + '.' : '');
   }
-  function psTime(t) { var m = /(\d+)\/(\d+)\/(\d+) (\d+:\d+(?::\d+)?)/.exec(t); return m ? m[3] + m[2] + m[1] + m[4] : String(t); }      // 28/12/2026 23:56:27 → so sánh được
+  // BigSeller viết ngày theo cài đặt từng tài khoản: «28/12/2026 23:56:27» hoặc «29 Dec 2026 01:01:59» → đổi ra dạng so sánh được.
+  function psTime(t) {
+    var m = /(\d+)[\/ ](\w+)[\/ ](\d{4}) (\d+:\d+(?::\d+)?)/.exec(t); if (!m) return String(t);
+    var k = 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[2]);
+    return m[3] + (/^\d+$/.test(m[2]) ? m[2] : ('0' + (k / 3 + 1)).slice(-2)) + ('0' + m[1]).slice(-2) + m[4];
+  }
 
   // ----- một list -----
   function psRun(job) {
