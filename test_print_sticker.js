@@ -62,23 +62,31 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('[data-sl="txt"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); },
     [...range(0, 5).map(i => row(tr(i - 1000), `SL-${T}-1`)), ...range(15, 20).map(i => row(tr(i - 1000), `SL-${T}-2`)), ...range(20, 24).map(i => row(tr(i - 1000), `SL-LATE-${T}-02`)), ...range(24, 28).map(i => row(tr(i - 1000), `SL-${Y}-7`)), ...range(28, 32).map(i => row(tr(i - 1000), `SL-${Y}-2`))].join('\n'));
   await p.evaluate(() => localStorage.setItem('bssg_sl_log_v1', JSON.stringify([{ list: 'SL-X-9', bs: 'SL2612280002' }])));
-  await p.click('[data-bssg="ps-btn"]'); await p.waitForFunction(() => document.querySelectorAll('[data-ps="printer"] option').length === 4);
-  const scan = async t => { await p.fill('[data-ps="in"]', t); await p.press('[data-ps="in"]', 'Enter'); };
+  await p.click('[data-bssg="ps-btn"]'); await p.waitForFunction(() => document.querySelectorAll('[data-ps="p0"] option').length === 4);
+  let cur = 0; const box = () => `[data-ps-slot="${cur}"] input`;
+  const scan = async t => { await p.click(box()); await p.keyboard.type(t); await p.keyboard.press('Enter'); };
   const idle = async () => { await p.waitForTimeout(30); await p.waitForFunction(() => !document.querySelector('[data-ps-state="wait"],[data-ps-state="run"]'), null, { timeout: 15000 }); };
-  const top = () => p.$eval('[data-ps="jobs"] > div', e => e.getAttribute('data-ps-state') + '|' + e.textContent);
+  const top = () => p.$$eval('[data-ps-id]', a => a.sort((x, y) => y.getAttribute('data-ps-id') - x.getAttribute('data-ps-id'))[0]).then(() => p.evaluate(() => { const e = [...document.querySelectorAll('[data-ps-id]')].sort((x, y) => y.getAttribute('data-ps-id') - x.getAttribute('data-ps-id'))[0]; return e.getAttribute('data-ps-state') + '|' + e.textContent; }));
   const btn = async t => { await p.click(`[data-ps="jobs"] button:has-text("${t}")`); await idle(); };
-  await scan('SL2612280001'); check('chưa chọn máy in → không in', jobs.length === 0 && /Choose the printer/.test(await p.textContent('[data-ps="msg"]')));
-  await p.selectOption('[data-ps="printer"]', 'P2');
+  check('chưa cài máy in → không có khung, mở sẵn phần cài', !(await p.$('[data-ps-slot]')) && await p.isVisible('[data-ps="p0"]'));
+  await p.selectOption('[data-ps="p0"]', 'P2'); await p.click('[data-ps-slot="0"] input');
   await scan('sl2612280001'); await idle();
   check('quét một cái là in, đúng thứ tự tờ, đúng máy', jobs.length === 1 && jobs[0].printer === 'P2' && jobs[0].ids.join() === SLS.SL2612280001.join(), JSON.stringify(jobs));
   check('đánh dấu đã in, hiện tên list của kho', marks[0] === '9:' + SLS.SL2612280001.join() && (await top()).startsWith(`ok|✓ SL-${T}-1`), await top());
-  check('ô quét trống, vẫn đang chọn', await p.$eval('[data-ps="in"]', e => e.value === '' && document.activeElement === e));
+  check('ô quét trống, vẫn đang chọn', await p.$eval('[data-ps-slot="0"] input', e => e.value === '' && document.activeElement === e));
   await scan('SL2612280001'); await idle();
   check('quét lại → dừng', jobs.length === 1 && /^stop.*ALREADY PRINTED: all 5/.test(await top()), await top());
   await btn('Print all 5 again'); check('bấm in lại → in đủ', jobs.length === 2 && jobs[1].ids.length === 5);
   // ba list, ba máy in, lúc plugin còn đang bận list của tab khác
   P.other = 3; printed.clear(); jobs.length = 0;
-  await scan('SL2612280001'); await p.selectOption('[data-ps="printer"]', 'P1'); await scan('SL2612280002'); await scan('SL2612280002'); check('quét trùng khi đang chờ → báo, bỏ qua', /already in line/.test(await p.textContent('[data-ps="msg"]'))); await p.selectOption('[data-ps="printer"]', 'P3'); await scan('SL2612280003');
+  await p.selectOption('[data-ps="p1"]', 'P2'); check('một máy in không chọn hai lần', /already Printer 1/.test(await p.textContent('[data-ps="msg"]')) && !(await p.$('[data-ps-slot="1"]')));
+  await p.selectOption('[data-ps="p1"]', 'P1'); await p.selectOption('[data-ps="p2"]', 'P3'); await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = false; });
+  await scan('SL2612280001');
+  check('nhiều máy: quét xong khung tự bỏ chọn', await p.evaluate(() => !document.activeElement.closest('[data-ps-slot]')));
+  const nj = await p.$$eval('[data-ps-id]', a => a.length); await p.keyboard.type('SL2612280003'); await p.keyboard.press('Enter');
+  check('quét khi chưa chọn khung → không in, nhắc', /Not printed. Click the box/.test(await p.textContent('[data-ps="msg"]')) && (await p.$$('[data-ps-id]')).length === nj);
+  await p.keyboard.type('PRINTER-2'); await p.keyboard.press('Enter'); check('quét mã máy in → chọn đúng khung', await p.evaluate(() => document.activeElement.closest('[data-ps-slot]').getAttribute('data-ps-slot') === '1'));
+  await p.keyboard.type('SL2612280002'); await p.keyboard.press('Enter'); await scan('SL2612280002'); check('quét trùng khi đang chờ → báo, bỏ qua', /already in line/.test(await p.textContent('[data-ps="msg"]'))); cur = 2; await scan('SL2612280003');
   await idle();
   check('xếp hàng: đủ 3 list, đúng máy, không gửi trùng', jobs.map(j => j.printer + j.ids[0]).join() === 'P21004,P11005,P31010', JSON.stringify(jobs));
   jobs.length = 0; await scan('2'); await idle();
@@ -102,7 +110,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   P.ver = '1.2.5.9'; printed.clear(); await scan('SL2612280003'); await idle(); check('plugin cũ', /too old/.test(await top()) && jobs.length === 1, await top()); P.ver = '1.2.6.3';
   // sticker tiêu đề
   await p.evaluate(() => { window.__t = 0; new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => { if (n.id === 'bssg-ps-title') n.contentWindow.print = () => { window.__t++; }; }))).observe(document.body, { childList: true }); });
-  await p.click('[data-ps="title"]'); printed.clear(); jobs.length = 0;
+  await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="title"]'); printed.clear(); jobs.length = 0;
   await scan('SL2612280001'); await idle(); await p.waitForTimeout(100); await p.waitForFunction(() => document.getElementById('bssg-ps-title'));
   const h = await p.evaluate(() => document.getElementById('bssg-ps-title') && document.getElementById('bssg-ps-title').contentDocument.documentElement.outerHTML);
   check('sticker tiêu đề: tên, số tem, mã', !!h && h.includes(T) && /5 stickers/.test(h) && h.includes('SL2612280001'));
@@ -112,7 +120,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await p.screenshot({ path: '/tmp/ps.png' });
   // có print-helper: plugin xuất PDF từng list, ba máy in chạy cùng lúc
   H.on = true; printed.clear(); jobs.length = 0; marks.length = 0; db[1005].state = 'processing';
-  for (const [sl, pr] of [['SL2612280001', 'P1'], ['SL2612280002', 'P2'], ['SL2612280003', 'P3']]) { await p.selectOption('[data-ps="printer"]', pr); await scan(sl); }
+  for (const [sl, pr] of [['SL2612280001', 1], ['SL2612280002', 0], ['SL2612280003', 2]]) { cur = pr; await scan(sl); }
+  await p.waitForTimeout(500); await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = false; }); await p.click('[data-ps-slot="1"] input'); await p.screenshot({ path: '/tmp/ps3.png' });
   await idle();
   check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.files.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.files.length])));
   check('helper: ba máy chạy cùng lúc', H.max === 3, H.max);
@@ -124,6 +133,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.lost = 2; await scan('SL2612280001'); await idle(); await btn('Print all 5 again'); check('helper: mất trả lời → hỏi lại cùng mã, chỉ in một lần', H.seq.length === 4 && /^ok/.test(await top()), await top());
   H.err = 'Out of paper'; await scan('SL2612280002'); await idle(); await btn('Print all 5 again'); check('helper: máy in lỗi → dừng, hỏi', /^stop.*stopped at 2 of 5: Out of paper.*Print all 5 again/.test(await top()), await top());
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
+  await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
+  check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].files.length);
   check('không gửi lệnh lạ, không lỗi trang', !bad.length && !errs, bad.join());
   await b.close(); console.log(fail ? 'FAILED ' + fail : 'PASS ALL'); process.exit(fail ? 1 : 0);
 })();

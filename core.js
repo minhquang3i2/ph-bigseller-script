@@ -1469,7 +1469,7 @@
   //   Không tự gửi lại khi không chắc đã in tới đâu: đọc lại cờ «đã in» rồi để người dùng quyết định.
   var PS = {
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
-    PRINTER_KEY: 'bssg_ps_printer', TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
+    SLOT_KEY: 'bssg_ps_slots', COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
     OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
     BUSY_EVERY_MS: 3000, BUSY_MAX_MS: 1200000, TITLE_WAIT_MS: 1500
   };
@@ -1737,7 +1737,6 @@
   function psSet(job, tx, st) { job.msg = tx; if (st) job.state = st; psDraw(); }
   function psAdd(text, opt, printer) {
     text = String(text || '').trim().toUpperCase(); if (!text) return;
-    printer = printer || psQ('printer').value;
     if (!printer) { psMsg('Choose the printer first.'); return; }
     if (psJobs.some(function (j) { return (j.text === text || j.name === text) && (j.state === 'wait' || j.state === 'run'); })) { psMsg(text + ' is already in line.'); return; }
     psJobs = psJobs.filter(function (j) { return !(j.text === text || j.name === text) || j.state === 'ok'; });      // quét lại thì bỏ thẻ lỗi cũ
@@ -1756,22 +1755,6 @@
     }).then(function () { psRunning = false; psDraw(); psNext(); });
   }
   function psMsg(t) { psQ('msg').textContent = t; }
-  function psDraw() {
-    var box = psQ('jobs'), C = { wait: ['#64748b', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#16a34a', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
-    box.innerHTML = '';
-    psJobs.forEach(function (j) {
-      var c = C[j.state], d = mpEl('div', 'border-left:6px solid ' + c[0] + ';background:' + c[1] + ';padding:7px 9px;margin-top:6px;border-radius:4px',
-        '<b style="font-size:17px">' + (j.state === 'ok' ? '✓ ' : j.state === 'stop' ? 'STOP ' : '') + escapeHtml(j.name || j.text) + '</b><div style="font-size:14px;color:' + c[0] + ';font-weight:600">' + escapeHtml(j.msg) + '</div><div style="font-size:11px;color:#555">' + escapeHtml(j.printer) + '</div>');
-      d.setAttribute('data-ps-state', j.state);
-      if (j.state === 'stop' && j.ask) j.ask.forEach(function (a) {
-        var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:#dc2626;border-color:#dc2626';
-        b.addEventListener('click', function () { var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k]; psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psQ('in').focus(); });
-        d.appendChild(b);
-      });
-      box.appendChild(d);
-    });
-  }
-
   // ----- sticker tiêu đề, in sau cùng để nằm trên mặt tập tem -----
   function psTitleOn() { return psQ('title').checked; }
   // Code 128, bộ B. Mỗi số = độ rộng 6 vạch.
@@ -1813,44 +1796,125 @@
     fr.contentWindow.focus(); fr.contentWindow.print();
   }
 
+  // ----- giao diện: mỗi máy in một khung màu riêng; quét vào khung nào thì ra máy đó (anh 28/12) -----
+  // Có từ 2 máy: quét xong khung tự bỏ chọn, người sau buộc phải bấm vào khung của mình, không quét nhầm vào khung người trước.
+  // Không cần chuột: quét mã PRINTER-1, PRINTER-2… (dán ở máy in) cũng chọn được khung.
+  function psSlots() { var a = []; try { a = JSON.parse(psGet(PS.SLOT_KEY) || '[]') || []; } catch (e) {} return a; }
+  function psMany() { return psSlots().filter(Boolean).length > 1; }
+  function psIn(i) { return psBox.querySelector('[data-ps-slot="' + i + '"] input'); }
+  function psFocus(i) { var e = psIn(i); if (e) e.focus(); }
+  function psHome() {      // một máy in thì luôn sẵn sàng quét; nhiều máy thì bỏ chọn
+    if (psMany()) { if (document.activeElement && psBox.contains(document.activeElement)) document.activeElement.blur(); return; }
+    var e = psBox.querySelector('[data-ps-slot] input'); if (e) e.focus();
+  }
+  function psScan(i, text) {
+    var m = /^\s*PRINTER[\s-]?(\d)\s*$/i.exec(text);
+    if (m) { if (psIn(m[1] - 1)) { psMsg(''); psFocus(m[1] - 1); } else psMsg('Printer ' + m[1] + ' is not set up on this computer.'); return; }
+    if (!String(text).trim()) return;
+    if (i === null) { psMsg('Not printed. Click the box of your printer first, then scan.'); return; }
+    psAdd(text, null, psSlots()[i]); psHome();
+  }
+  function psDraw() {
+    var C = { wait: ['#475569', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#15803d', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
+    [].forEach.call(psBox.querySelectorAll('[data-ps-slot]'), function (col) {
+      var name = psSlots()[col.getAttribute('data-ps-slot')], box = col.querySelector('[data-ps="jobs"]');
+      box.innerHTML = '';
+      psJobs.filter(function (j) { return j.printer === name; }).slice(0, 6).forEach(function (j) {
+        var c = C[j.state], d = mpEl('div', 'border-left:6px solid ' + c[0] + ';background:' + c[1] + ';padding:7px 9px;margin-top:6px;border-radius:4px',
+          '<b style="font-size:18px">' + (j.state === 'ok' ? '✓ ' : j.state === 'stop' ? 'STOP ' : '') + escapeHtml(j.name || j.text) + '</b><div style="font-size:14px;color:' + c[0] + ';font-weight:600">' + escapeHtml(j.msg) + '</div>');
+        d.setAttribute('data-ps-state', j.state); d.setAttribute('data-ps-id', j.id);
+        if (j.state === 'stop' && j.ask) j.ask.forEach(function (a) {
+          var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:#dc2626;border-color:#dc2626';
+          b.addEventListener('click', function () { var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k]; psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psHome(); });
+          d.appendChild(b);
+        });
+        box.appendChild(d);
+      });
+    });
+  }
+  function psCols() {
+    var box = psQ('cols'), s = psSlots(), n = s.filter(Boolean).length; box.innerHTML = '';
+    psBox.style.width = Math.max(440, n * 310) + 'px';
+    s.forEach(function (name, i) {
+      if (!name) return;
+      var c = PS.COLORS[i], d = mpEl('div', 'flex:1 1 0;min-width:0;border:3px solid ' + c + ';border-radius:10px;padding:8px;box-sizing:border-box',
+        '<div style="background:' + c + ';color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:15px;padding:4px">PRINTER<div style="font-size:52px;line-height:1">' + (i + 1) + '</div></div>' +
+        '<input autocomplete="off"><div data-ps="off" style="font-weight:700;color:#dc2626"></div><div data-ps="jobs"></div>');
+      d.setAttribute('data-ps-slot', i);
+      var e = d.querySelector('input'), tm = 0;
+      e.style.cssText = 'width:100%;box-sizing:border-box;font:700 22px ' + FONT + ';padding:12px 8px;margin-top:8px;border:3px solid ' + c + ';border-radius:6px;text-align:center;color:#111;outline:none';
+      function look() { var on = document.activeElement === e; e.placeholder = on ? 'SCAN NOW' : 'Click here'; e.style.background = on ? '#fef08a' : '#fff'; d.style.boxShadow = on ? '0 0 0 5px ' + c : 'none'; }
+      function rest() { clearTimeout(tm); if (psMany()) tm = setTimeout(function () { e.value = ''; e.blur(); }, PS.IDLE_MS); }
+      e.addEventListener('focus', function () { psMsg(''); look(); rest(); }); e.addEventListener('blur', function () { clearTimeout(tm); look(); });
+      e.addEventListener('keydown', function (ev) { rest(); ev.stopPropagation(); if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; psScan(i, t); });
+      d.addEventListener('click', function (ev) { if (ev.target.tagName !== 'BUTTON') e.focus(); });      // bấm chỗ nào trong khung cũng được
+      look(); box.appendChild(d);
+    });
+    psQ('setup').open = psQ('setup').open || !n;
+    psDraw();
+  }
+  // Tem số máy: để biết «Printer 1» là máy nào ngoài đời, rồi dán lên máy đó. Mã vạch trên tem dùng để chọn khung bằng máy quét.
+  function psCard(i) {
+    var name = psSlots()[i], code = 'PRINTER-' + (i + 1);
+    if (!name) { psMsg('Choose Printer ' + (i + 1) + ' first.'); return; }
+    psHelp('/print', { id: 'card-' + i + '-' + Date.now(), printer: name, name: code, files: [], cuts: [], title: { big: [['PRINTER', 0.12], [String(i + 1), 0.4]], rows: [['', 'Stick this on the printer']], bars: psWidths(code), code: code } })
+      .then(function (j) { psMsg(j.ok ? '' : j.error); }, function () { psMsg('The sticker helper is not running on this computer.'); });
+  }
   function psLoadPrinters() {
-    var sel = psQ('printer'), keep = sel.value || psGet(PS.PRINTER_KEY);
     return Promise.all([psPrinters(), psHasHelper()]).then(function (x) {
-      var a = x[0].filter(function (n) { return n !== PS.EXPORT; });
-      psQ('mode').textContent = x[1] ? 'Fast mode: printers work at the same time.' : 'One list at a time (sticker helper is not running).';
+      var a = x[0].filter(function (n) { return n !== PS.EXPORT; }), s = psSlots(), off = {};
+      ((x[1] && x[1].printers) || []).forEach(function (p) { off[p.name] = p.offline; });
+      psQ('mode').textContent = x[1] ? 'All printers can work at the same time.' : 'One list at a time: the sticker helper is not running on this computer.';
       if (!psGet(PS.TITLE_KEY)) psQ('title').checked = !!x[1];      // có helper thì mặc định in sticker tiêu đề (không có thì Chrome sẽ hiện hộp in)
-      sel.innerHTML = '';
-      if (!keep || a.indexOf(keep) < 0) { sel.appendChild(mpEl('option', '', 'Choose printer')); sel.firstChild.value = ''; if (keep) psMsg('Printer not found: ' + keep + '. Choose the printer.'); }
-      a.forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
-      if (a.indexOf(keep) >= 0) sel.value = keep;
+      for (var i = 0; i < PS.COLORS.length; i++) {
+        var sel = psQ('p' + i); sel.innerHTML = '<option value="">Not used</option>';
+        a.concat(s[i] && a.indexOf(s[i]) < 0 ? [s[i]] : []).forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
+        sel.value = s[i] || '';
+        var col = psBox.querySelector('[data-ps-slot="' + i + '"] [data-ps="off"]');
+        if (col) col.textContent = a.indexOf(s[i]) < 0 ? 'Printer not found' : off[s[i]] ? 'Printer is OFF' : '';
+      }
     }).catch(function (e) { psMsg(e.message); });
   }
   function psBuild() {
     if (psBox) return;
     psBtn = mpEl('div', 'position:fixed;left:300px;bottom:14px;z-index:2147483600;background:#6d28d9;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#127991; Print sticker');
     psBtn.setAttribute('data-bssg', 'ps-btn');
-    psBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:440px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #6d28d9;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
+    psBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;max-width:96vw;box-sizing:border-box;max-height:86vh;overflow:auto;background:#fff;color:#111;border:2px solid #6d28d9;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
     psBox.setAttribute('data-bssg', 'ps-box');
-    var inp = 'width:100%;box-sizing:border-box;font-family:inherit;margin-top:2px;';
-    psBox.innerHTML = '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Print sticker <span style="float:right;cursor:pointer;font-size:18px" data-ps="close">&times;</span></div>' +
-      '<label style="display:block;font-weight:700">Scan the summary list, or type the list number + Enter<input data-ps="in" autocomplete="off" placeholder="Scan here" style="' + inp + 'font-size:24px;font-weight:700;padding:10px;border:3px solid #6d28d9;border-radius:6px"></label>' +
-      '<label style="display:block;margin-top:6px">Printer<select data-ps="printer" style="' + inp + 'font-size:15px;padding:6px"></select></label>' +
-      '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label>' +
-      '<div data-ps="mode" style="font-size:12px;color:#555"></div><div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:15px;margin-top:6px"></div><div data-ps="jobs"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
+    var pick = PS.COLORS.map(function (c, i) { return '<label style="display:block;margin-top:4px"><b style="color:' + c + '">Printer ' + (i + 1) + '</b> <select data-ps="p' + i + '" style="width:60%;font-family:inherit;font-size:14px;padding:4px"></select> <button type="button" data-ps="t' + i + '" style="font-family:inherit;font-size:13px;padding:4px 8px;cursor:pointer">Test</button></label>'; }).join('');
+    psBox.innerHTML = '<div style="font-weight:700;font-size:18px">Print sticker <span style="float:right;cursor:pointer;font-size:20px" data-ps="close">&times;</span></div>' +
+      '<div style="font-size:15px;margin-bottom:6px">1. Click the box of your printer. &nbsp;2. Scan the summary list, or type the list number + Enter.</div>' +
+      '<div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:17px;margin:4px 0"></div><div data-ps="cols" style="display:flex;gap:10px;align-items:flex-start"></div>' +
+      '<details data-ps="setup" style="margin-top:8px"><summary style="cursor:pointer">Set up printers</summary>' + pick + '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label></details>' +
+      '<div data-ps="mode" style="font-size:12px;color:#555;margin-top:4px"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
     document.body.appendChild(psBtn); document.body.appendChild(psBox);
     psQ('title').checked = psGet(PS.TITLE_KEY) === 'on';
-    psQ('title').addEventListener('change', function () { psPut(PS.TITLE_KEY, this.checked ? 'on' : 'off'); psQ('in').focus(); });
-    psQ('printer').addEventListener('change', function () { if (this.value) { psPut(PS.PRINTER_KEY, this.value); psMsg(''); } psQ('in').focus(); });
-    psQ('in').addEventListener('keydown', function (ev) { if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; psAdd(t); });
+    psQ('title').addEventListener('change', function () { psPut(PS.TITLE_KEY, this.checked ? 'on' : 'off'); });
+    PS.COLORS.forEach(function (c, i) {
+      psQ('t' + i).addEventListener('click', function (ev) { ev.preventDefault(); psCard(i); });
+      psQ('p' + i).addEventListener('change', function () {
+        var s = psSlots(), at = s.indexOf(this.value);
+        if (this.value && at >= 0 && at !== i) { psMsg('This printer is already Printer ' + (at + 1) + '.'); this.value = s[i] || ''; return; }
+        while (s.length <= i) s.push(''); s[i] = this.value; psPut(PS.SLOT_KEY, JSON.stringify(s)); psMsg(''); psCols(); psLoadPrinters();
+      });
+    });
+    psCols();
     function shut() { psBox.style.display = 'none'; }
     psQ('close').addEventListener('click', shut); mpBtn.addEventListener('click', shut); if (slBtn) slBtn.addEventListener('click', shut);
     psBtn.addEventListener('click', function () {
       var open = psBox.style.display === 'none'; psBox.style.display = open ? 'block' : 'none';
       if (!open) return;
       mpBox.style.display = 'none'; if (slBox) slBox.style.display = 'none';
-      psLoadPrinters(); if (slStale() && !slBusy) slLoad(); psQ('in').focus();
+      psLoadPrinters(); if (slStale() && !slBusy) slLoad(); psHome();
     });
-    window.addEventListener('beforeunload', function (ev) { if (psRunning) { ev.preventDefault(); ev.returnValue = ''; } });
+    // Quét khi chưa chọn khung nào: không in, nhắc chọn khung. Mã PRINTER-n thì chọn khung đó.
+    var buf = '', at = 0;
+    window.addEventListener('keydown', function (ev) {
+      var t = ev.target; if (psBox.style.display === 'none' || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (Date.now() - at > 1000) buf = ''; at = Date.now();
+      if (ev.key === 'Enter') { var x = buf; buf = ''; if (x.length > 1) { ev.preventDefault(); psScan(null, x); } } else if (ev.key.length === 1) buf += ev.key;
+    }, true);
+    window.addEventListener('beforeunload', function (ev) { if (psRunning || psJobs.some(function (j) { return j.state === 'run'; })) { ev.preventDefault(); ev.returnValue = ''; } });
   }
 
   // ===== 5.0: CHIA LIST + GIAO LIST NGAY TRÊN BIGSELLER (bản thử, mặc định ẨN) =====

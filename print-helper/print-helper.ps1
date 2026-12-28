@@ -160,7 +160,7 @@ function Handle($rq, $body) {
   }
   if ($path -eq '/print' -and $rq.HttpMethod -eq 'POST') {
     $j = $body | ConvertFrom-Json; $id = [string]$j.id
-    if (-not $id -or -not $j.printer -or -not $j.files) { return @{ ok = $false; error = 'bad request' } }
+    if (-not $id -or -not $j.printer -or (-not $j.files -and -not $j.title)) { return @{ ok = $false; error = 'bad request' } }
     if ($jobs[$id]) { return @{ ok = $true; again = $true } }                 # asked twice: never print twice
     if (-not (Printers | Where-Object { $_.name -eq $j.printer })) { return @{ ok = $false; error = "Printer not found: $($j.printer)" } }
     foreach ($f in $j.files) { if (-not (GoodFile $f)) { return @{ ok = $false; error = 'A sticker file is outside the plugin folder' } } }
