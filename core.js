@@ -1464,10 +1464,12 @@
   //   Dùng plugin in của BigSeller (ws://localhost:21319), cùng lệnh với trang Scan to Print. Thử thật 28/12 bằng đơn thủ công:
   //   · tem ra đúng thứ tự gửi đi; · plugin chỉ nhận MỘT list một lúc, list gửi thêm bị từ chối (không in nhầm máy) → ở đây xếp hàng chờ;
   //   · máy in đang chọn là chung cho cả plugin → chọn lại máy in ngay trước mỗi list.
+  //   In song song (thử 28/12): máy nào đang chạy print-helper thì plugin chỉ xuất PDF («Batch Export», ~0,2 giây/tem), rồi helper gửi cả tập
+  //   ra máy in đã chọn. Mỗi máy in một hàng riêng nên 3 máy chạy cùng lúc, sticker tiêu đề nằm cuối cùng một lệnh in. Không có helper thì plugin in thẳng như cũ.
   //   Không tự gửi lại khi không chắc đã in tới đâu: đọc lại cờ «đã in» rồi để người dùng quyết định.
   var PS = {
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
-    PRINTER_KEY: 'bssg_ps_printer', TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3',
+    PRINTER_KEY: 'bssg_ps_printer', TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
     OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
     BUSY_EVERY_MS: 3000, BUSY_MAX_MS: 1200000, TITLE_WAIT_MS: 1500
   };
@@ -1504,6 +1506,46 @@
       return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']).then(function (m) { w.close(); return Array.isArray(m.data) ? m.data : []; }, function (e) { w.close(); throw e; });
     });
   }
+  // ----- print-helper: chương trình nhỏ trên PC, nhận PDF và in song song -----
+  function psHelp(path, body) {
+    return fetch(PS.HELPER + path, body ? { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(body) } : {}).then(function (r) { return r.json(); });
+  }
+  function psHasHelper() { return psHelp('/ping').then(function (j) { return j && j.ok ? j : null; }, function () { return null; }); }
+  // Chỗ xé: tem cuối của mỗi nhóm sản phẩm (cùng cách chia với bảng số sticker: nhóm từ ST.MIN đơn liền nhau, hàng lẻ một nhóm, đơn nhiều sản phẩm một nhóm).
+  // Trả số thứ tự tem (từ 0) cần kẻ vạch ở đáy. Tem cuối cùng không cần, vì sau nó là sticker tiêu đề.
+  function psCuts(f, good) {
+    var row = {}, runs = [], cuts = [], n = 0;
+    f.rows.forEach(function (r) { row[r.id] = r; });
+    good.forEach(function (x) {
+      var ks = Object.keys(row[x.orderId] ? stGoods([row[x.orderId]]) : {}).sort(), key = ks.join('\n'), last = runs[runs.length - 1];
+      if (last && last.key === key) last.n++; else runs.push({ key: key, n: 1, kinds: ks.length });
+    });
+    runs.forEach(function (r, i) {
+      r.label = r.n >= ST.MIN ? 'g' + i : r.kinds === 1 ? 'one' : r.kinds ? 'mix' : 'none';
+      if (i && runs[i - 1].label !== r.label) cuts.push(n - 1);
+      n += r.n;
+    });
+    return cuts;
+  }
+  function psPaper(job, f, good, files) {
+    var id = job.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), n = 0;
+    function lost() { var e = new Error('The sticker helper stopped.'); e.unsure = true; return e; }
+    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, files: files, cuts: psCuts(f, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
+    return send().then(function (j) {
+      if (!j.ok) throw new Error('NOT ON PAPER: ' + j.error);
+      var miss = 0;
+      function look() {
+        return psHelp('/job?id=' + encodeURIComponent(id)).then(function (s) { miss = 0; return s; }, function () { if (++miss > 10) throw lost(); return null; }).then(function (s) {
+          if (s && !s.ok) throw lost();
+          if (s && s.state === 'done') return;
+          if (s && s.state === 'error') { var e = new Error('The printer stopped at ' + s.done + ' of ' + s.pages + ': ' + s.error + '.'); e.unsure = true; throw e; }
+          if (s) psSet(job, s.state === 'waiting' ? 'Waiting for this printer…' : 'Sending to the printer ' + s.done + ' of ' + (s.pages || good.length));
+          return mpSleep(PS.POLL_MS).then(look);
+        });
+      }
+      return look();
+    });
+  }
   function psVerOk(v) {
     var a = String(v || '').split('.'), b = PS.MIN_VER.split('.');
     for (var i = 0; i < b.length; i++) { var d = (Number(a[i]) || 0) - Number(b[i]); if (d) return d > 0; }
@@ -1526,7 +1568,8 @@
         }
         beat();
         if (m.method !== 'printProcess' || !m.data) return;
-        last = { ok: Number(m.data.printSuccess) || 0, err: Number(m.data.printError) || 0 };
+        var done = Array.isArray(m.data.printSuccess) ? m.data.printSuccess : [];
+        last = { ok: Number(m.data.printSuccessCount) || 0, err: Number(m.data.printErrorCount) || 0, files: done };
         onProg(last);
         if (last.ok + last.err >= list.length) { end(); ok(last); }
       }
@@ -1600,7 +1643,7 @@
 
   // ----- một list -----
   function psRun(job) {
-    var f, all, good, skip = [], printer = job.printer;
+    var f, all, good, skip = [], helper = null, printer = job.printer;
     psSet(job, 'Checking…');
     return psFind(job).then(function (x) { f = x; return psCheck(f.ids); }).then(function (a) {
       all = a;
@@ -1626,7 +1669,7 @@
       if (o.rest) good = good.filter(function (x) { return !x.printed; });
       if (!good.length) throw new Error('Everything in ' + job.name + ' is printed now.');
       job.count = good.length; job.skip = skip.length;
-      return mpPostRetry(PS.PUID_URL, {}, false);
+      return psHasHelper().then(function (h) { helper = h; if (h) printer = PS.EXPORT; return mpPostRetry(PS.PUID_URL, {}, false); });
     }).then(function (j) {
       var d = (j && j.data) || {}, t0 = Date.now();
       if (!d.encryptId || !d.uid) throw new Error('BigSeller did not give the print key. Reload this page and scan again.');
@@ -1638,8 +1681,8 @@
             return psCall(w, 'changePrinter', [printer], ['changePrinterResponse', 'changePrinter']);
           }).then(function (m) {
             if (m.code && m.code !== 'SUCCESS') { var e = new Error(psBusyMsg(m) ? 'busy' : 'Cannot use printer ' + printer + '. ' + (m.message || '')); e.busy = psBusyMsg(m); throw e; }
-            psSet(job, 'Printing 0 of ' + good.length);
-            return psSend(w, good, function (p) { psSet(job, 'Printing ' + p.ok + ' of ' + good.length); });
+            psSet(job, (helper ? 'Getting stickers' : 'Printing') + ' 0 of ' + good.length);
+            return psSend(w, good, function (p) { psSet(job, (helper ? 'Getting stickers ' : 'Printing ') + p.ok + ' of ' + good.length); });
           }).then(function (r) { w.close(); return r; }, function (e) { try { w.close(); } catch (x) {} throw e; });
         }).catch(function (e) {
           if (!e.busy) throw e;
@@ -1651,22 +1694,43 @@
       return go();
     }).then(function (r) {
       if (r.err) { var e = new Error(r.err + ' of ' + good.length + ' stickers did not print.'); e.unsure = true; throw e; }
+      // Plugin tự đánh dấu «đã in» ngay khi xuất xong PDF → từ đây lỗi gì cũng phải báo rõ là CHƯA ra giấy.
+      if (helper) {
+        var at = {}; r.files.forEach(function (x) { at[x.orderId] = x.localFile; });
+        job.files = good.map(function (x) { return at[x.orderId]; });
+        if (job.files.some(function (x) { return !x; })) throw new Error('NOT ON PAPER: some sticker files are missing. Scan again and print all.');
+      }
       // Đủ tem thì đánh dấu đã in, giống trang của BigSeller.
       return mpPostRetry(MP.MARK_URL, 'orderIds=' + encodeURIComponent(good.map(function (x) { return x.orderId; }).join(',')) + '&markCode=9&markType=auto', true)
         .then(function () { return ''; }, function () { return ' BigSeller did not save the printed mark.'; });
     }).then(function (warn) {
-      var tx = good.length + ' stickers sent to the printer.' + (skip.length ? ' ' + skip.length + ' orders left out (canceled).' : '') + warn;
+      job.warn = warn;
+      if (!helper) return psFinish(warn);
+      // Plugin đã rảnh: cho list kế tiếp chạy, phần ra giấy tự chạy riêng theo từng máy in.
+      psSet(job, 'Sending to the printer…');
+      job.paper = psPaper(job, f, good, job.files).then(function () { psSet(job, psDoneText() + warn, warn ? 'warn' : 'ok'); }, function (e) {
+        job.ask = [['Print all ' + good.length + ' again', { again: true, some: true }]];
+        psSet(job, e.message + (e.unsure ? ' Count the stickers and check the printer.' : ''), 'stop');
+      });
+      return;
+    }).catch(function (e) {
+      if (!e.unsure) throw e;
+      return psUnsure(e);
+    });
+    function psDoneText() { return good.length + ' stickers sent to the printer.' + (skip.length ? ' ' + skip.length + ' orders left out (canceled).' : ''); }
+    function psFinish(warn) {
+      var tx = psDoneText() + warn;
       if (!psTitleOn()) { psSet(job, tx, warn ? 'warn' : 'ok'); return; }
       psSet(job, 'Printing the title sticker…');
       return mpSleep(PS.TITLE_WAIT_MS).then(function () { psTitle(job, f, good); psSet(job, tx, warn ? 'warn' : 'ok'); });
-    }).catch(function (e) {
-      if (!e.unsure) throw e;
+    }
+    function psUnsure(e) {
       // Không chắc đã in tới đâu → hỏi BigSeller xem đơn nào đã có dấu «đã in», không tự in lại.
       return psCheck(good.map(function (x) { return x.orderId; })).then(function (a) { return a.filter(function (x) { return !x.printed; }).length; }, function () { return -1; }).then(function (n) {
         throw psAsk(e.message + ' Count the stickers and check the printer.' + (n >= 0 ? ' BigSeller says ' + (good.length - n) + ' of ' + good.length + ' are printed.' : ''),
           (n > 0 && n < good.length ? [['Print only the ' + n + ' not printed', { rest: true, some: true }]] : []).concat([['Print all ' + good.length + ' again', { again: true, some: true }]]));
       });
-    });
+    }
   }
 
   // ----- hàng chờ -----
@@ -1713,22 +1777,30 @@
   // Code 128, bộ B. Mỗi số = độ rộng 6 vạch.
   var C128 = '212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114122411142112142211241211221114413111241112134111111242121142121241114212124112124211411212421112421211212141214121412121111143111341131141114113114311411113411311113141114131311141411131211412211214211232';
   function psBars(text, h) {
-    var v = [104], sum = 104, i, k, x = 0, r = '';
-    for (i = 0; i < text.length; i++) { var n = text.charCodeAt(i) - 32; v.push(n); sum += n * (i + 1); }
-    v.push(sum % 103);
-    var s = v.map(function (n) { return C128.substr(n * 6, 6); }).join('') + '2331112';
+    var s = psWidths(text), k, x = 0, r = '';
     for (k = 0; k < s.length; k++) { if (k % 2 === 0) r += '<rect x="' + x + '" y="0" width="' + s[k] + '" height="' + h + '"/>'; x += Number(s[k]); }
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + x + ' ' + h + '" preserveAspectRatio="none" shape-rendering="crispEdges" style="width:100%;height:20mm;display:block">' + r + '</svg>';
   }
+  function psWidths(text) {
+    var v = [104], sum = 104, i;
+    for (i = 0; i < text.length; i++) { var n = text.charCodeAt(i) - 32; v.push(n); sum += n * (i + 1); }
+    v.push(sum % 103);
+    return v.map(function (n) { return C128.substr(n * 6, 6); }).join('') + '2331112';
+  }
+  function psNow() { var n = new Date(); function two(x) { return (x < 10 ? '0' : '') + x; } return n.getFullYear() + '-' + two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes()); }
+  function psCount(job, good) { return good.length + ' stickers' + (job.opt && job.opt.rest ? ' (rest)' : job.opt && job.opt.again ? ' (reprint)' : ''); }
+  // Cho print-helper vẽ: big = [chữ, cao tối đa so với tờ], rows = [nhãn, chữ], bars = độ rộng từng vạch.
+  function psTitleData(job, f, good) {
+    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), blank = '______________';
+    return { big: cut > 0 ? [[name.slice(0, cut), 0.09], [name.slice(cut + 1), 0.22]] : [[name, 0.2]], rows: [['', psCount(job, good)], ['Picker', who.picker || blank], ['Packer', who.packer || blank], ['Printed', psNow()]], bars: psWidths(code), code: code };
+  }
   function psTitleHtml(job, f, good) {
-    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), n = new Date(), blank = '______________';
-    function two(x) { return (x < 10 ? '0' : '') + x; }
-    var at = n.getFullYear() + '-' + two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes());
+    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), at = psNow(), blank = '______________';
     function big(t, max) { return '<div style="font-size:' + Math.min(max, 88 / (t.length * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.05;white-space:nowrap">' + escapeHtml(t) + '</div>'; }
     function row(k, v) { return '<div style="font-size:4mm;margin-top:2.5mm">' + k + '</div><div style="font-size:' + Math.min(9, 88 / (Math.max(1, v.length) * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden">' + escapeHtml(v) + '</div>'; }
     return '<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(name) + '</title><style>@page{size:4in 6in;margin:0}html,body{margin:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}</style></head><body>' +
       '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 34) : big(name, 30)) +
-      '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + good.length + ' stickers' + (job.opt && job.opt.rest ? ' (rest)' : job.opt && job.opt.again ? ' (reprint)' : '') + '</div>' +
+      '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + psCount(job, good) + '</div>' +
       row('Picker', who.picker || blank) + row('Packer', who.packer || blank) + row('Printed', at) +
       '<div style="margin:4mm 4mm 0">' + psBars(code, 40) + '</div><div style="text-align:center;font-size:4.5mm">' + escapeHtml(code) + '</div></div></body></html>';
   }
@@ -1743,7 +1815,9 @@
 
   function psLoadPrinters() {
     var sel = psQ('printer'), keep = sel.value || psGet(PS.PRINTER_KEY);
-    return psPrinters().then(function (a) {
+    return Promise.all([psPrinters(), psHasHelper()]).then(function (x) {
+      var a = x[0].filter(function (n) { return n !== PS.EXPORT; });
+      psQ('mode').textContent = x[1] ? 'Fast mode: printers work at the same time.' : 'One list at a time (sticker helper is not running).';
       sel.innerHTML = '';
       if (!keep || a.indexOf(keep) < 0) { sel.appendChild(mpEl('option', '', 'Choose printer')); sel.firstChild.value = ''; if (keep) psMsg('Printer not found: ' + keep + '. Choose the printer.'); }
       a.forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
@@ -1761,7 +1835,7 @@
       '<label style="display:block;font-weight:700">Scan the summary list, or type the list number + Enter<input data-ps="in" autocomplete="off" placeholder="Scan here" style="' + inp + 'font-size:24px;font-weight:700;padding:10px;border:3px solid #6d28d9;border-radius:6px"></label>' +
       '<label style="display:block;margin-top:6px">Printer<select data-ps="printer" style="' + inp + 'font-size:15px;padding:6px"></select></label>' +
       '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label>' +
-      '<div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:15px;margin-top:6px"></div><div data-ps="jobs"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
+      '<div data-ps="mode" style="font-size:12px;color:#555"></div><div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:15px;margin-top:6px"></div><div data-ps="jobs"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
     document.body.appendChild(psBtn); document.body.appendChild(psBox);
     psQ('title').checked = psGet(PS.TITLE_KEY) === 'on';
     psQ('title').addEventListener('change', function () { psPut(PS.TITLE_KEY, this.checked ? 'on' : 'off'); psQ('in').focus(); });

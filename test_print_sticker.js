@@ -14,7 +14,19 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   const b = await chromium.launch(), ctx = await b.newContext(); let fail = 0, errs = 0;
   const check = (n, ok, x) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  — ' + x : '')); if (!ok) fail++; };
   const jobs = [], marks = [], bad = [], P = { on: true, busy: false, printer: 'P1', failAt: 0, dropAt: 0, ver: '1.2.6.3', other: 0 };
+  const H = { on: false, jobs: {}, seq: [], live: 0, max: 0, err: '', lost: 0 };
   await ctx.route('**/*', r => {
+    if (/localhost:21420/.test(r.request().url())) {
+      if (!H.on) return r.abort();
+      const u = new URL(r.request().url()), R = o => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(o) });
+      if (u.pathname === '/ping') return R({ ok: true, version: '1.0', printers: [] });
+      if (u.pathname === '/print') {
+        const j = JSON.parse(r.request().postData());
+        if (!H.jobs[j.id]) { H.jobs[j.id] = { state: 'printing', done: 0, pages: j.files.length }; H.seq.push(j); H.live++; H.max = Math.max(H.max, H.live); setTimeout(() => { H.live--; Object.assign(H.jobs[j.id], H.err ? { state: 'error', done: 2, error: H.err } : { state: 'done' }); }, 600); }
+        if (H.lost-- > 0) return r.abort(); return R({ ok: true });
+      }
+      return R(Object.assign({ ok: true }, H.jobs[u.searchParams.get('id')]));
+    }
     const u = r.request().url(), q = new URLSearchParams(r.request().postData() || ''), J = o => r.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
     if (/getPuidNew/.test(u)) return J({ code: 0, data: { encryptId: 'e', uid: 1 } });
     if (/orderByPackingListNo/.test(u)) return J({ code: 0, data: (SLS[q.get('packingListNo')] || []).map(i => db[i]) });
@@ -29,23 +41,23 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     const S = o => ws.send(JSON.stringify(o));
     ws.onMessage(m => {
       m = JSON.parse(m);
-      if (m.method === 'getPrinter') S({ method: 'getPrinterResponse', code: 'SUCCESS', data: ['P1', 'P2', 'P3'], message: P.printer });
+      if (m.method === 'getPrinter') S({ method: 'getPrinterResponse', code: 'SUCCESS', data: ['P1', 'P2', 'P3', 'Batch Export'], message: P.printer });
       if (m.method === 'getVersion') S({ method: 'getVersion', code: 'SUCCESS', data: P.ver });
       if (m.method === 'changePrinter') { P.printer = m.params[0]; S({ method: 'changePrinterResponse', code: 'SUCCESS' }); }
       if (m.method !== 'scanPrint') return;
       if (P.busy || P.other > 0) { P.other--; S({ method: 'print', code: 'FAIL', message: 'The current client is under printing, please wait until printing is complete!' }); return; }
-      const l = m.params[0].orderList, job = { printer: P.printer, ids: l.map(x => x.orderId) }; jobs.push(job); P.busy = true; let ok = 0, err = 0;
+      const l = m.params[0].orderList, job = { printer: P.printer, ids: l.map(x => x.orderId) }; jobs.push(job); P.busy = true; let ok = 0, err = 0; const got = [];
       S({ method: 'scanPrint', code: 'SUCCESS' });
       const t = setInterval(() => {
         if (P.dropAt && ok + 1 === P.dropAt) { clearInterval(t); P.busy = false; P.dropAt = 0; ws.close(); return; }
-        if (P.failAt && ok + 1 === P.failAt) { err++; P.failAt = 0; } else { printed.add(l[ok + err].orderId); ok++; }
+        if (P.failAt && ok + 1 === P.failAt) { err++; P.failAt = 0; } else { const o = l[ok + err].orderId; printed.add(o); got.push({ orderId: o, localFile: 'D:\\BigSeller Print Plugin\\temp\\' + o + '.pdf' }); ok++; }
         const end = ok + err === l.length; if (end) { clearInterval(t); P.busy = false; }
-        S({ method: 'printProcess', code: 'SUCCESS', data: { printing: !end, printSuccess: ok, printError: err, printCount: l.length } });
+        S({ method: 'printProcess', code: 'SUCCESS', data: { printing: l, printSuccess: got.slice(), printError: [], printSuccessCount: ok, printErrorCount: err, printCount: l.length } });
       }, 15);
     });
   });
   const p = await ctx.newPage(); p.on('pageerror', e => { errs++; console.log('ERR', e.message); });
-  await p.addInitScript({ content: SRC }); await p.addInitScript(() => { Object.assign(window.__bssgPS, { BUSY_EVERY_MS: 40, TITLE_WAIT_MS: 5 }); window.__bssgMP.LOOKUP_PAUSE_MS = 5; });
+  await p.addInitScript({ content: SRC }); await p.addInitScript(() => { Object.assign(window.__bssgPS, { BUSY_EVERY_MS: 40, POLL_MS: 30, TITLE_WAIT_MS: 5 }); window.__bssgMP.LOOKUP_PAUSE_MS = 5; });
   await p.goto('https://www.bigseller.com/web/order/index.htm'); await p.waitForTimeout(300);
   await p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('[data-sl="txt"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); },
     [...range(0, 5).map(i => row(tr(i - 1000), `SL-${T}-1`)), ...range(15, 20).map(i => row(tr(i - 1000), `SL-${T}-2`)), ...range(20, 24).map(i => row(tr(i - 1000), `SL-LATE-${T}-02`)), ...range(24, 28).map(i => row(tr(i - 1000), `SL-${Y}-7`)), ...range(28, 32).map(i => row(tr(i - 1000), `SL-${Y}-2`))].join('\n'));
@@ -91,13 +103,27 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   // sticker tiêu đề
   await p.evaluate(() => { window.__t = 0; new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => { if (n.id === 'bssg-ps-title') n.contentWindow.print = () => { window.__t++; }; }))).observe(document.body, { childList: true }); });
   await p.click('[data-ps="title"]'); printed.clear(); jobs.length = 0;
-  await scan('SL2612280001'); await idle(); await p.waitForTimeout(100);
+  await scan('SL2612280001'); await idle(); await p.waitForTimeout(100); await p.waitForFunction(() => document.getElementById('bssg-ps-title'));
   const h = await p.evaluate(() => document.getElementById('bssg-ps-title') && document.getElementById('bssg-ps-title').contentDocument.documentElement.outerHTML);
   check('sticker tiêu đề: tên, số tem, mã', !!h && h.includes(T) && /5 stickers/.test(h) && h.includes('SL2612280001'));
   const w = await ctx.newPage(); await w.setContent(h); await w.setViewportSize({ width: 384, height: 576 }); await w.screenshot({ path: '/tmp/ps_title.png' });
   check('vừa đúng 1 tem', (await w.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b/g).length === 1);
   await w.screenshot({ path: '/tmp/ps_title.png' }); await w.close();
   await p.screenshot({ path: '/tmp/ps.png' });
+  // có print-helper: plugin xuất PDF từng list, ba máy in chạy cùng lúc
+  H.on = true; printed.clear(); jobs.length = 0; marks.length = 0; db[1005].state = 'processing';
+  for (const [sl, pr] of [['SL2612280001', 'P1'], ['SL2612280002', 'P2'], ['SL2612280003', 'P3']]) { await p.selectOption('[data-ps="printer"]', pr); await scan(sl); }
+  await idle();
+  check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.files.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.files.length])));
+  check('helper: ba máy chạy cùng lúc', H.max === 3, H.max);
+  check('helper: file đúng thứ tự tờ', H.seq[0].files.map(x => +/(\d+)\.pdf/.exec(x)[1]).join() === SLS.SL2612280001.join());
+  check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && /^\d+$/.test(H.seq[0].title.bars) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0][1] === '5 stickers', JSON.stringify(H.seq[0].title));
+  jobs.length = 0; const n0 = H.seq.length; for (const i of range(15, 24)) printed.delete(i); SLS.SL2612280004 = [1016, 1018, 1020, 1015, 1017, 1019, 1021];
+  await scan('SL2612280004'); await idle(); check('helper: vạch xé ở tem cuối mỗi nhóm', JSON.stringify(H.seq[n0].cuts) === '[2]', JSON.stringify(H.seq[n0].cuts)); H.seq.splice(n0, 1); marks.pop();
+  check('helper: báo xong', (await p.$$('[data-ps-state="ok"]')).length >= 3 && marks.length === 3, await top());
+  H.lost = 2; await scan('SL2612280001'); await idle(); await btn('Print all 5 again'); check('helper: mất trả lời → hỏi lại cùng mã, chỉ in một lần', H.seq.length === 4 && /^ok/.test(await top()), await top());
+  H.err = 'Out of paper'; await scan('SL2612280002'); await idle(); await btn('Print all 5 again'); check('helper: máy in lỗi → dừng, hỏi', /^stop.*stopped at 2 of 5: Out of paper.*Print all 5 again/.test(await top()), await top());
+  H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   check('không gửi lệnh lạ, không lỗi trang', !bad.length && !errs, bad.join());
   await b.close(); console.log(fail ? 'FAILED ' + fail : 'PASS ALL'); process.exit(fail ? 1 : 0);
 })();
