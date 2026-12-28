@@ -36,7 +36,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     if (/orderByPackingListNo/.test(u)) return J({ code: 0, data: (SLS[q.get('packingListNo')] || []).map(i => db[i]) });
     if (/beforeCheck/.test(u)) return J({ code: 0, data: { allList: q.get('orderIdList').split(',').map(Number).sort().map(i => ({ orderId: i, trackingNo: db[i].trackingNo, supportPrint: db[i].state === 'processing' && !db[i].why, reason: db[i].why || '', printed: true, platformOrderId: db[i].platformOrderId })) } });
     if (/operate\/log/.test(u)) {
-      const id = +new URL(u).searchParams.get('id'); logs++; if (r.request().headers().language !== 'en_US') bad.push('log không tiếng Anh'); if (P.logFail-- > 0) return J({ code: -1, msg: 'busy' });
+      const id = +new URL(u).searchParams.get('id'); logs++; if (r.request().headers().language !== 'en_US') bad.push('log không tiếng Anh'); if (P.logFail-- > 0) return J({ code: -1, msg: P.logMsg || 'busy' });
       const L = [{ contentKey: 'Print Summary List', operateDate: '28/12/2026 23:02:06', userName: 'admin@1' }, { contentKey: 'Mark as shipping label printed successfully', operateDate: '28/12/2026 22:23:27', userName: 'admin@1' }];
       if (printed.has(id)) L.unshift({ contentKey: 'Auto mark as shipping label printed successfully', operateDate: id % 2 ? '28 Dec 2026 23:56:27' : '28 Dec 2026 23:50:01', userName: 'printer_a@5XK1' });
       return J({ code: 0, data: [{ orderId: id, orderStatus: 'x', logs: L }] });
@@ -126,6 +126,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   printed.clear(); printed.add(1004); printed.add(1003); P.logFail = 2; await scan('SL2612280001'); await idle(); check('đã in dở → hỏi, có nút in phần còn lại', /ALREADY PRINTED: 2 of 5/.test(await top()), await top());
   await btn('Print only the 3 not printed'); check('in phần còn lại', jobs.length === 2 && jobs[1].ids.join() === '1002,1000,1001');
   P.logFail = 99; await scan('SL2612280001'); await idle(); check('không đọc được lịch sử → không in', jobs.length === 2 && /Cannot read the print history/.test(await top()), await top()); P.logFail = 0;
+  P.logMsg = 'The request is too frequent. Please try again later'; P.logFail = 20; printed.add(1004); await scan('SL2612280001'); await idle();
+  check('BigSeller khoá vì gọi dồn → chờ rồi đọc tiếp, không báo lỗi', jobs.length === 2 && /ALREADY PRINTED: /.test(await top()), await top()); P.logFail = 0; P.logMsg = '';
   P.noMark = true; printed.clear(); await scan('SL2612280001'); await idle(); check('plugin không đánh dấu được → đánh dấu hộ', marks[0] === '9:1004,1002,1000,1003,1001', marks.join()); P.noMark = false;
   // hỏng giữa chừng: không tự in lại, không đánh dấu
   printed.clear(); jobs.length = 0; marks.length = 0; P.dropAt = 3;

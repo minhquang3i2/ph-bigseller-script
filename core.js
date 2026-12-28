@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.6
+// @version      5.7
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.6';
+  var VERSION = '5.7';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1547,7 +1547,7 @@
   //   ra máy in đã chọn. Mỗi máy in một hàng riêng nên 3 máy chạy cùng lúc, sticker tiêu đề nằm cuối cùng một lệnh in. Không có helper thì plugin in thẳng như cũ.
   //   Không tự gửi lại khi không chắc đã in tới đâu: đọc lại cờ «đã in» rồi để người dùng quyết định.
   var PS = {
-    LOG_URL: '/api/v1/order/operate/log.json', REAL: /^auto mark .*label printed/i, LOG_WAIT_MS: 700, DONE_KEY: 'bssg_ps_done_v1',
+    LOG_URL: '/api/v1/order/operate/log.json', REAL: /^auto mark .*label printed/i, LOG_WAIT_MS: 700, LOG_BUSY_MAX: 60, DONE_KEY: 'bssg_ps_done_v1',
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
     SLOT_KEY: 'bssg_ps_slots', WAS_KEY: 'bssg_ps_was', BACK_MS: 1500, COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, CONFIRM: true, AGAIN_MS: 5000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
     OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
@@ -1755,14 +1755,19 @@
       var out = [];
       (j.data || []).forEach(function (g) { Object.keys(g).forEach(function (k) { if (Array.isArray(g[k])) g[k].forEach(function (x) { if (x && PS.REAL.test(x.contentKey || '')) out.push({ at: x.operateDate || '', who: String(x.userName || '').split('@')[0] }); }); }); });
       return out;
-    }).catch(function (e) { if ((tries || 0) >= 4) throw new Error('Cannot read the print history. Not printed. Scan again.'); return mpSleep(PS.LOG_WAIT_MS * ((tries || 0) + 1)).then(function () { return psHistory(id, (tries || 0) + 1); }); });
+    }).catch(function (e) {
+      // Đo 29/12: gọi dồn thì BigSeller khoá khoảng 10 giây («too frequent») → chờ cho hết khoá, tối đa ~2 phút. Lỗi khác thì chỉ thử 5 lần.
+      var slow = /frequent/i.test(String(e.message)); tries = tries || 0;
+      if (tries >= (slow ? PS.LOG_BUSY_MAX : 4)) throw new Error('Cannot read the print history. Not printed. Scan again.');
+      return mpSleep(PS.LOG_WAIT_MS * (slow ? 3 : Math.min(tries + 1, 4))).then(function () { return psHistory(id, tries + 1); });
+    });
   }
-  function psPaperHistory(list) {      // → { mã đơn: [{ at, who }] }, chỉ các đơn đã ra giấy
+  function psPaperHistory(list, onProg) {      // → { mã đơn: [{ at, who }] }, chỉ các đơn đã ra giấy
     var out = {};
     return psNums(list).then(function (num) {
       var groups = {};
       list.forEach(function (x) { var n = num[x.orderId]; if (n === undefined) n = '?'; if (n !== 0) (groups[n] = groups[n] || []).push(x.orderId); });
-      function read(ids) { var i = 0; function next() { if (i >= ids.length) return null; var id = ids[i++]; return (out[id] !== undefined ? Promise.resolve(out[id]) : psHistory(id)).then(function (h) { out[id] = h; return next(); }); } return Promise.resolve(next()); }
+      function read(ids) { var i = 0; function next() { if (i >= ids.length) return null; var id = ids[i++]; return (out[id] !== undefined ? Promise.resolve(out[id]) : psHistory(id)).then(function (h) { out[id] = h; if (onProg) onProg(Object.keys(out).length); return next(); }); } return Promise.resolve(next()); }
       return Object.keys(groups).reduce(function (p, n) {
         return p.then(function () {
           var ids = groups[n], pick = ids.length <= 10 ? ids : [0, 1, 2, 3, 4].map(function (i) { return ids[Math.round(i * (ids.length - 1) / 4)]; });
@@ -1822,7 +1827,7 @@
       good.sort(function (x, y) { return pos[x.orderId] - pos[y.orderId]; });
       if (o.again || o.only) return null;
       psSet(job, 'Checking the print history…');
-      return psPaperHistory(good);
+      return psPaperHistory(good, function (n) { if (n > 10) psSet(job, 'Checking the print history… ' + n + ' of ' + good.length); });
     }).then(function (hist) {
       var done = hist ? Object.keys(hist).length : 0;
       if (done) {
