@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.9
+// @version      4.0
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.9';
+  var VERSION = '4.0';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -957,6 +957,24 @@
     return p;
   }
 
+  // 4.0 (28/12 «cho sản phẩm to ra, lề đang bị chèn»): chữ sản phẩm 15 → 30px, số lượng 40px, chừa lề hai bên (~3mm trên tem 4 inch).
+  // BigSeller đặt cứng cột theo px và vòng tròn số lượng theo cỡ chữ cũ (style ngay trên thẻ) → phải ghi đè bằng !important.
+  SL.SHEET_CSS = (function () {
+    var G = '.print_group ', H = G + '.summary_col_header>div', I = G + '.summary_col_item>div', w = [45, 27, 12, 16], c = '';
+    function both(tail, css) { c += H + tail + ',' + I + tail + '{' + css + '}'; }
+    c += '.print_group{box-sizing:border-box!important;padding:2mm 6mm 6mm!important}';
+    c += G + '.info_a4{display:flex!important;justify-content:space-between;margin-top:4px!important}' + G + '.info_a4>div{width:auto!important;font-size:20px!important}';
+    c += ['', ' thead', ' tbody', ' tr', ' th', ' td'].map(function (x) { return G + 'table.table' + x; }).join(',') + '{display:block!important;box-sizing:border-box!important;width:100%!important}';
+    c += G + '.summary_col_header,' + G + '.summary_col_item{display:flex!important;width:100%!important;box-sizing:border-box;align-items:center!important}';
+    both('', 'box-sizing:border-box;min-width:0!important;padding-right:8px!important;overflow-wrap:anywhere');
+    for (var i = 0; i < w.length; i++) both(':nth-child(' + (i + 1) + ')', 'width:' + w[i] + '%!important' + (i === 2 ? ';font-size:18px!important' : i === 3 ? ';padding-right:0!important' : ''));
+    c += H + '{font-size:20px!important;line-height:1.3!important}' + G + '.item_info{width:100%!important}';
+    c += G + '.item_info,' + G + '.item_info *,' + I + ':nth-child(2) *{font-size:30px!important;line-height:1.15!important;font-weight:700!important}';
+    c += G + '.list_item{break-inside:avoid}' + G + '.list_item td{padding-top:6px!important;padding-bottom:6px!important}';
+    c += G + '.summary_quantity_main,' + G + '.summary_quantity_main *{font-size:40px!important;font-weight:700!important;line-height:1.2!important}';
+    c += G + '.summary_quantity_main .circle{display:inline-block!important;width:auto!important;height:auto!important;min-width:52px;box-sizing:border-box;padding:0 9px!important;border:3px solid #000!important;border-radius:26px!important;text-align:center}';
+    return c;
+  })();
   // 3.8: tờ in ra giấy 4x6 inch → mọi cỡ chữ tính theo bề ngang khung (cqw = 1% bề ngang), giấy nào cũng to như nhau.
   // Cỡ chữ lớn nhất để một dòng nằm gọn trong «width» % bề ngang, không quá «max».
   function slFit(doc, text, width, max) {
@@ -994,7 +1012,7 @@
       // Giấy hẹp thì thu cả tờ cho vừa bề ngang, từng nấc 2mm (không dàn lại dòng vì cột rộng cố định). Giấy A4 giữ nguyên.
       var css = doc.createElement('style'), fit = '';
       for (var mm = 160; mm >= 50; mm -= 2) fit += '@media print and (max-width:' + mm + 'mm){.print_group{zoom:' + ((mm - 2) / 210).toFixed(3) + '}}';
-      css.textContent = fit;
+      css.textContent = fit + SL.SHEET_CSS;
       doc.head.appendChild(css);
       doc.title = job.name;
     }
