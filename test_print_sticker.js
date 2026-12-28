@@ -7,6 +7,7 @@ const T = day(0), Y = day(-1);
 const db = {}, tr = i => 'JT' + (1000000000 + i);
 for (let i = 0; i < 40; i++) db[1000 + i] = { id: 1000 + i, trackingNo: tr(i), platformOrderId: 'OD' + i, state: 'processing', orderItemList: [{ varSku: i % 2 ? 'B' : 'A', inventorySku: i % 2 ? 'B' : 'A', inventorySkuTitle: 'x', quantity: 1 }] };
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => 1000 + a + i);
+const byGoods = (a, b) => { const g = [0, 1].map(k => range(a, b).filter(i => i % 2 === k)); return (g[1].length > g[0].length && g[1].length > 2 ? [g[1], g[0]] : g).flat().join(); };
 const SLS = { SL2612280001: range(0, 5).reverse(), SL2612280002: range(5, 10), SL2612280003: range(10, 15) };
 const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] = t; c[21] = l; return c.join('\t'); };
 (async () => {
@@ -69,10 +70,10 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await idle();
   check('xếp hàng: đủ 3 list, đúng máy, không gửi trùng', jobs.map(j => j.printer + j.ids[0]).join() === 'P21004,P11005,P31010', JSON.stringify(jobs));
   jobs.length = 0; await scan('2'); await idle();
-  check('gõ 2 → list 2 hôm nay (không phải LATE, không phải hôm qua)', jobs.length === 1 && jobs[0].ids.join() === range(15, 20).join() && jobs[0].printer === 'P3', JSON.stringify(jobs) + await top());
-  await scan('late 2'); await idle(); check('gõ late 2', jobs.length === 2 && jobs[1].ids.join() === range(20, 24).join());
+  check('gõ 2 → list 2 hôm nay (không phải LATE, không phải hôm qua)', jobs.length === 1 && jobs[0].ids.join() === byGoods(15, 20) && jobs[0].printer === 'P3', JSON.stringify(jobs) + await top());
+  await scan('late 2'); await idle(); check('gõ late 2', jobs.length === 2 && jobs[1].ids.join() === byGoods(20, 24));
   await scan('7'); await idle(); check('list hôm qua → hỏi trước', jobs.length === 2 && /not for today/.test(await top()), await top());
-  await btn('Print SL-' + Y + '-7'); check('đồng ý → in', jobs.length === 3 && jobs[2].ids.join() === range(24, 28).join());
+  await btn('Print SL-' + Y + '-7'); check('đồng ý → in', jobs.length === 3 && jobs[2].ids.join() === byGoods(24, 28));
   await scan('99'); await idle(); check('không có list', jobs.length === 3 && /List not found: 99/.test(await top()));
   await scan('SL2612289999'); await idle(); check('số SL lạ', jobs.length === 3 && /cannot find SL2612289999/.test(await top()));
   // huỷ: bỏ qua. Lý do khác: hỏi.
