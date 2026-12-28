@@ -13,7 +13,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
 (async () => {
   const b = await chromium.launch(), ctx = await b.newContext(); let fail = 0, errs = 0;
   const check = (n, ok, x) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  — ' + x : '')); if (!ok) fail++; };
-  let logs = 0; const jobs = [], marks = [], bad = [], P = { on: true, busy: false, printer: 'P1', failAt: 0, dropAt: 0, logFail: 0, noMark: false, ver: '1.2.6.3', other: 0 };
+  let logs = 0; const jobs = [], marks = [], bad = [], P = { on: true, busy: false, printer: 'P1', failAt: 0, dropAt: 0, stuck: 0, logFail: 0, noMark: false, ver: '1.2.6.3', other: 0 };
   const H = { on: false, jobs: {}, seq: [], live: 0, max: 0, err: '', lost: 0 };
   await ctx.route('**/*', r => {
     if (/localhost:21420/.test(r.request().url())) {
@@ -49,7 +49,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
       m = JSON.parse(m);
       if (m.method === 'getPrinter') S({ method: 'getPrinterResponse', code: 'SUCCESS', data: ['P1', 'P2', 'P3', 'Batch Export'], message: P.printer });
       if (m.method === 'getVersion') S({ method: 'getVersion', code: 'SUCCESS', data: P.ver });
-      if (m.method === 'changePrinter') { P.printer = m.params[0]; S({ method: 'changePrinterResponse', code: 'SUCCESS' }); }
+      if (m.method === 'changePrinter') { if (P.stuck > 0 && m.params[0] !== 'Batch Export') P.stuck--; else P.printer = m.params[0]; S({ method: 'changePrinterResponse', code: 'SUCCESS' }); }
       if (m.method !== 'scanPrint') return;
       if (P.busy || P.other > 0) { P.other--; S({ method: 'print', code: 'FAIL', message: 'The current client is under printing, please wait until printing is complete!' }); return; }
       const l = m.params[0].orderList, job = { printer: P.printer, ids: l.map(x => x.orderId) }; jobs.push(job); P.busy = true; let ok = 0, err = 0; const got = [];
@@ -63,7 +63,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     });
   });
   const p = await ctx.newPage(); p.on('pageerror', e => { errs++; console.log('ERR', e.message); });
-  await p.addInitScript({ content: SRC }); await p.addInitScript(() => { Object.assign(window.__bssgPS, { BUSY_EVERY_MS: 40, LOG_WAIT_MS: 10, POLL_MS: 30, TITLE_WAIT_MS: 5 }); window.__bssgMP.LOOKUP_PAUSE_MS = 5; });
+  await p.addInitScript({ content: SRC }); await p.addInitScript(() => { Object.assign(window.__bssgPS, { BUSY_EVERY_MS: 40, BACK_MS: 30, LOG_WAIT_MS: 10, POLL_MS: 30, TITLE_WAIT_MS: 5 }); window.__bssgMP.LOOKUP_PAUSE_MS = 5; });
   await p.goto('https://www.bigseller.com/web/order/index.htm'); await p.waitForTimeout(300);
   await p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('[data-sl="txt"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); },
     [...range(0, 5).map(i => row(tr(i - 1000), `SL-${T}-1`)), ...range(15, 20).map(i => row(tr(i - 1000), `SL-${T}-2`)), ...range(20, 24).map(i => row(tr(i - 1000), `SL-LATE-${T}-02`)), ...range(24, 28).map(i => row(tr(i - 1000), `SL-${Y}-7`)), ...range(28, 32).map(i => row(tr(i - 1000), `SL-${Y}-2`))].join('\n'));
@@ -136,7 +136,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await w.screenshot({ path: '/tmp/ps_title.png' }); await w.close();
   await p.screenshot({ path: '/tmp/ps.png' });
   // có print-helper: plugin xuất PDF từng list, ba máy in chạy cùng lúc
-  H.on = true; printed.clear(); jobs.length = 0; marks.length = 0; db[1005].state = 'processing';
+  P.stuck = 2; H.on = true; printed.clear(); jobs.length = 0; marks.length = 0; db[1005].state = 'processing';
   for (const [sl, pr] of [['SL2612280001', 1], ['SL2612280002', 0], ['SL2612280003', 2]]) { cur = pr; await scan(sl); }
   await p.waitForTimeout(500); await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = false; }); await p.click('[data-ps-slot="1"] input'); await p.screenshot({ path: '/tmp/ps3.png' });
   await idle();
@@ -146,7 +146,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && H.seq[0].title.qr.length === 21 && /^[01]{21}$/.test(H.seq[0].title.qr[20]) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0].join('|') === 'List: 5 orders|5 stickers' && /Printer 2$/.test(H.seq[0].title.rows[3][1]), JSON.stringify(H.seq[0].title));
   jobs.length = 0; const n0 = H.seq.length; for (const i of range(15, 24)) printed.delete(i); SLS.SL2612280004 = [1016, 1018, 1020, 1015, 1017, 1019, 1021];
   await scan('SL2612280004'); await idle(); check('helper: vạch xé ở tem cuối mỗi nhóm', JSON.stringify(H.seq[n0].cuts) === '[2]', JSON.stringify(H.seq[n0].cuts)); H.seq.splice(n0, 1);
-  check('helper: xuất xong trả máy in của plugin về như cũ', P.printer !== 'Batch Export', P.printer);
+  await p.waitForTimeout(300);
+  check('helper: xuất xong trả máy in của plugin về như cũ, plugin bận thì thử lại', P.stuck === 0 && P.printer !== 'Batch Export' && !(await p.evaluate(() => localStorage.getItem('bssg_ps_was'))), P.printer);
   check('helper: báo xong', (await p.$$('[data-ps-state="ok"]')).length >= 3 && !marks.length, await top());
   H.lost = 2; await scan('SL2612280001'); await idle(); await btn('Print all 5 again'); check('helper: mất trả lời → hỏi lại cùng mã, chỉ in một lần', H.seq.length === 4 && /^ok/.test(await top()), await top());
   H.err = 'Out of paper'; await scan('SL2612280002'); await idle(); await btn('Print all 5 again'); check('helper: máy in lỗi → dừng, hỏi', /^stop.*stopped at 2 of 5: Out of paper.*Print all 5 again/.test(await top()), await top());

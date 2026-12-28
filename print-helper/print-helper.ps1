@@ -103,8 +103,10 @@ $WORK = {
     $script:ty = $y
     foreach ($row in $t.big) { & $line ([string]$row[0]) $row[1] $true }      # not $b: PowerShell would overwrite the brush $B
     $g.FillRectangle($B, [single]$pad, [single]$script:ty, [single]$in, [single]($H * 0.006)); $script:ty += $H * 0.02
-    foreach ($r in $t.rows) { if ($r[0]) { & $line ([string]$r[0]) 0.026 $false }; & $line ([string]$r[1]) 0.05 $true; $script:ty += $H * 0.008 }
     $qr = @($t.qr); $m = [Math]::Max(1, [Math]::Floor($H * 0.185 / $qr.Count)); $side = $m * $qr.Count; $x0 = $pad; $y0 = [int]($H - $pad - $side)
+    $need = 0; foreach ($r in $t.rows) { $need += 0.064; if ($r[0]) { $need += 0.02912 } }      # rows shrink when needed, never over the QR code
+    $fit = [Math]::Min(1.0, ($y0 - 4 * $m - $script:ty) / ($need * $H))                         # 1.0, not 1: with 1 PowerShell rounds to a whole number
+    foreach ($r in $t.rows) { if ($r[0]) { & $line ([string]$r[0]) (0.026 * $fit) $false }; & $line ([string]$r[1]) (0.05 * $fit) $true; $script:ty += $H * 0.008 * $fit }
     for ($r = 0; $r -lt $qr.Count; $r++) { $s = [string]$qr[$r]; for ($c = 0; $c -lt $s.Length; $c++) { if ($s[$c] -eq '1') { $g.FillRectangle($B, [int]($x0 + $c * $m), [int]($y0 + $r * $m), [int]$m, [int]$m) } } }
     $left = [int]($x0 + $side + $W * 0.06); $px = $H * 0.035; $f = New-Object System.Drawing.Font('Arial', [single]$px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
     $wd = $g.MeasureString($t.code, $f, 100000, $fmt).Width; $room = $W - $pad - $left

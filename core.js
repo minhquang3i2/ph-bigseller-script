@@ -1549,7 +1549,7 @@
   var PS = {
     LOG_URL: '/api/v1/order/operate/log.json', REAL: /^auto mark .*label printed/i, LOG_WAIT_MS: 700, DONE_KEY: 'bssg_ps_done_v1',
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
-    SLOT_KEY: 'bssg_ps_slots', COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
+    SLOT_KEY: 'bssg_ps_slots', WAS_KEY: 'bssg_ps_was', BACK_MS: 1500, COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
     OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
     BUSY_EVERY_MS: 3000, BUSY_MAX_MS: 1200000, TITLE_WAIT_MS: 1500
   };
@@ -1828,21 +1828,19 @@
       job.count = good.length; job.canceled = canceled;
       return psHasHelper().then(function (h) { helper = h; if (h) printer = PS.EXPORT; return mpPostRetry(PS.PUID_URL, {}, false); });
     }).then(function (j) {
-      var d = (j && j.data) || {}, t0 = Date.now(), was = '';
+      var d = (j && j.data) || {}, t0 = Date.now();
       if (!d.encryptId || !d.uid) throw new Error('BigSeller did not give the print key. Reload this page and scan again.');
-      // Xuất xong thì trả máy in của plugin về như cũ, không thì người in bằng nút của BigSeller sẽ ra file thay vì ra giấy.
-      function back(w) { try { if (helper) w.send(JSON.stringify({ method: 'changePrinter', params: [was && was !== PS.EXPORT ? was : job.printer] })); setTimeout(function () { try { w.close(); } catch (x) {} }, 300); } catch (x) {} }
       function go() {
         return psWs().then(function (w) {
           w.send(JSON.stringify({ method: 'setPuid', params: [d.encryptId, d.uid] }));
           return psCall(w, 'getVersion', null, ['getVersion', 'getVersionResponse']).then(function (v) {
             if (!psVerOk(v.data)) throw new Error('The print plugin is too old (' + v.data + '). Update it, then scan again.');
-            return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']).then(function (g) { was = g.message || ''; return psCall(w, 'changePrinter', [printer], ['changePrinterResponse', 'changePrinter']); });
+            return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']).then(function (g) { if (helper && !psGet(PS.WAS_KEY)) psPut(PS.WAS_KEY, g.message && g.message !== PS.EXPORT ? g.message : job.printer); return psCall(w, 'changePrinter', [printer], ['changePrinterResponse', 'changePrinter']); });
           }).then(function (m) {
             if (m.code && m.code !== 'SUCCESS') { var e = new Error(psBusyMsg(m) ? 'busy' : 'Cannot use printer ' + printer + '. ' + (m.message || '')); e.busy = psBusyMsg(m); throw e; }
             psSet(job, (helper ? 'Getting stickers' : 'Printing') + ' 0 of ' + good.length);
             return psSend(w, good, function (p) { psSet(job, (helper ? 'Getting stickers ' : 'Printing ') + p.ok + ' of ' + good.length); });
-          }).then(function (r) { back(w); return r; }, function (e) { if (e.busy) { try { w.close(); } catch (x) {} } else back(w); throw e; });
+          }).then(function (r) { w.close(); return r; }, function (e) { try { w.close(); } catch (x) {} throw e; });
         }).catch(function (e) {
           if (!e.busy) throw e;
           if (Date.now() - t0 > PS.BUSY_MAX_MS) throw new Error('The printer computer is still busy. Nothing printed for this list. Scan again.');
@@ -1903,10 +1901,23 @@
     psJobs = psJobs.filter(function (j, i) { return i < 20 || j.state === 'wait' || j.state === 'run'; });
     psDraw(); psNext();
   }
+  // Xuất xong thì trả máy in của plugin về như cũ, không thì người in bằng nút của BigSeller sẽ ra file thay vì ra giấy.
+  // Plugin còn bận thì không nhận lệnh đổi (thử thật 29/12) → đổi xong phải đọc lại, chưa được thì thử tiếp. Tên máy cũ nằm trong localStorage để lần mở trang sau vẫn trả được.
+  function psBack(n) {
+    var was = psGet(PS.WAS_KEY);
+    if (!was || psRunning) return;
+    psWs().then(function (w) {
+      return psCall(w, 'changePrinter', [was], ['changePrinterResponse', 'changePrinter']).then(function () { return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']); })
+        .then(function (g) { w.close(); return g.message === was; }, function (e) { w.close(); throw e; });
+    }).catch(function () { return false; }).then(function (ok) {
+      if (psRunning) return;
+      if (ok) localStorage.removeItem(PS.WAS_KEY); else if (n < 20) bgTimer(PS.BACK_MS, function () { psBack(n + 1); });
+    });
+  }
   function psNext() {
     if (psRunning) return;
     var job = null; psJobs.forEach(function (j) { if (j.state === 'wait') job = j; });      // thẻ cũ nhất đang chờ
-    if (!job) return;
+    if (!job) { psBack(0); return; }
     psRunning = true; job.state = 'run';
     Promise.resolve().then(function () { return psRun(job); }).catch(function (e) {
       job.ask = e.ask || null; psSet(job, e.message, 'stop');
@@ -2044,7 +2055,7 @@
         while (s.length <= i) s.push(''); s[i] = this.value; psPut(PS.SLOT_KEY, JSON.stringify(s)); psMsg(''); psCols(); psLoadPrinters();
       });
     });
-    psCols();
+    psCols(); psBack(0);
     function shut() { psBox.style.display = 'none'; }
     psQ('close').addEventListener('click', shut); mpBtn.addEventListener('click', shut); if (slBtn) slBtn.addEventListener('click', shut);
     psBtn.addEventListener('click', function () {
