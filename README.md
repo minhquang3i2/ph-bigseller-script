@@ -27,11 +27,20 @@ Splits new orders into lists and gives a list to a packer, without the Pickup fi
 
 If the script is down: filter orders with no label printed, sort by Merchant SKU, select one page of 100, then Bulk Action > edit pick note > fill all.
 
+## Stickers by product (test, off)
+
+Works only on a computer that opened the Orders page once with `#phstickers=on` at the end. `#phstickers=off` stops it.
+
+1. Print the summary list as usual. It now has a table: sticker 1-63 is this product, 64-90 is that product.
+2. Click **Print stickers (Scan to Print)**, choose the document tab, choose the printer, scan the barcode of the sheet.
+
+The table is right only for stickers printed this way. Stickers printed from the Orders page come out in BigSeller's own order.
+
 ## For developers
 
 - `core.js` holds all the features. Edit this file. `mark-printed.user.js` is the file people install: a small loader with a copy of `core.js` inside. It is built, do not edit it by hand.
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

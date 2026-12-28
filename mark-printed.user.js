@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.1
+// @version      5.2
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.1';
+  window.__phmpLoader = '5.2';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.1' };
+  var bundled = { v: '5.2' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.1
+// @version      5.2
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.1';
+  var VERSION = '5.2';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1100,7 +1100,7 @@
         if (!it || !it.length) { ok = false; continue; }
         for (var n = 0; n < it.length; n++) { big.push([it[n].varSku || it[n].inventorySku, it[n].quantity]); qty += Number(it[n].quantity) || 0; if (it[n].group) combo = true; }
       }
-      (todo.length ? p.todo : p.done).push({ t: t, ids: id, qty: ok ? qty : NaN, combo: combo });
+      (todo.length ? p.todo : p.done).push({ t: t, rows: use, ids: id, qty: ok ? qty : NaN, combo: combo });
       if (!ok || !orders[i][1]) p.noItems++;
       else { var d = slDiff(orders[i][1], big); if (d) { if (slSameButDash(orders[i][1], big)) p.dash.push([t, slDashPairs(orders[i][1], big)]); else p.diff.push([t, d]); } }
     }
@@ -1231,7 +1231,7 @@
         }
         if (!/summaryList\.htm/.test(w.location.pathname)) return;
         var no = slStamp(w.document, job), doc = w.document;
-        slCols(doc, job);
+        slCols(doc, job); stMap(doc, job);
         if (no && !logged && doc.querySelector('.print_group .list_item')) {   // đủ số list + bảng hàng rồi mới in
           logged = true;
           job.bad = slSheetBad(doc, job);
@@ -1239,7 +1239,7 @@
           free();
           if (job.bad) slFill(); else slNext(job.name);
           if (job.bad) slMsg(job.name + ': STOP. ' + job.bad + '. Do not use this sheet. Print again.', '#dc2626');
-          else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.gone ? '\n' + job.gone + ' not on the sheet (see the note on it).' : '') + (job.picker ? '' : '\nNo picker name in PACKER.'), job.picker && !job.gone ? '#16a34a' : '#b45309');
+          else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.gone ? '\n' + job.gone + ' not on the sheet (see the note on it).' : '') + (job.picker ? '' : '\nNo picker name in PACKER.') + (job.map ? '\nStickers: open Scan to Print (button below), choose the document tab, scan the barcode of this sheet.' : ''), job.picker && !job.gone ? '#16a34a' : '#b45309');
           if (job.auto && !job.bad) bgTimer(300, function () { try { w.focus(); w.print(); } catch (e2) { slMsg('Press Ctrl+P in the new tab to print ' + job.name + '.', '#b45309'); } });
         }
         if (job.bad && !doc.querySelector('[data-bssg="sl-stop"]') && doc.querySelector('[data-bssg="sl-stamp"]')) {
@@ -1342,8 +1342,87 @@
     slMsg(nTodo + nDone ? '' : 'Nothing to print for ' + p.name + '.', '#dc2626');
   }
 
+  // ===== 5.2: STICKER RA THEO SẢN PHẨM (bản thử, mặc định TẮT) =====
+  //   Bật trên MỘT máy: mở …/web/order/index.htm#phstickers=on. Tắt: #phstickers=off.
+  //   BigSeller giữ đúng thứ tự mã đơn lúc mở tờ summary list: quét số SL… ở trang Scan to Print thì tem ra theo thứ tự đó (thử 28/12).
+  //   → xếp đơn theo sản phẩm thật trước khi mở tờ, rồi in lên tờ bảng «sticker số mấy là hàng gì».
+  //   Sort Merchant SKU của BigSeller không dùng được cho đơn có quà: hai sản phẩm chính nằm xen kẽ nhau.
+  var ST = {
+    ON_KEY: 'bssg_stickers', SCAN_URL: '/web/order/scanToPrint.htm',
+    GIFT: /^(VCPH\d*|TNT2\.2000gift)$/i,      // quà, voucher: đơn nào cũng có, không dùng để xếp
+    MIN: 3, LINES: 12                         // nhóm từ 3 đơn mới có dòng riêng, tối đa 12 dòng
+  };
+  window.__bssgST = ST;
+  function stOn() { try { return localStorage.getItem(ST.ON_KEY) === 'on'; } catch (e) { return false; } }
+  function stFlag() {
+    var m = /#phstickers=(on|off)$/.exec(location.hash); if (!m) return;
+    try { if (m[1] === 'on') localStorage.setItem(ST.ON_KEY, 'on'); else localStorage.removeItem(ST.ON_KEY); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.search);
+    slMsg('Stickers by product: ' + (stOn() ? 'ON' : 'OFF') + ' on this computer.', '#16a34a');
+  }
+  // Hàng thật trong một đơn, combo bóc ra từng món: { MÃ: [số lượng, tên] }
+  function stGoods(rows) {
+    var m = {};
+    function add(sku, n, title) {
+      sku = String(sku || '').trim();
+      if (!sku || LT.IGNORE.test(sku) || ST.GIFT.test(sku)) return;
+      var k = sku.toUpperCase(), o = m[k] || (m[k] = [0, '']);
+      o[0] += n; o[1] = o[1] || String(title || '').trim() || sku;
+    }
+    rows.forEach(function (r) {
+      (r.orderItemList || []).forEach(function (it) {
+        var q = Number(it.quantity) || 1, g = it.varSkuGroupVoList;
+        if (it.group && g && g.length) g.forEach(function (x) { add(x.varSku, q * (Number(x.num) || 1), x.varSkuTitle); });
+        else add(it.inventorySku || it.varSku, q, it.inventorySkuTitle);
+      });
+    });
+    return m;
+  }
+  // Đơn một sản phẩm trước: nhóm nhiều đơn lên đầu, nhóm lẻ theo tên A→Z. Đơn nhiều sản phẩm để cuối. Trong nhóm: số lượng ít trước.
+  // Trả { use: đơn đã xếp, map: [[từ, đến, tên], …] }. Mỗi mã đơn BigSeller (kiện) là một sticker.
+  function stSort(use) {
+    var g = {}, list = [], out = [], map = [], n = 0;
+    use.forEach(function (u, i) {
+      var m = stGoods(u.rows || []), ks = Object.keys(m).sort(), key = ks.join('\n'), sum = 0;
+      ks.forEach(function (k) { sum += m[k][0]; });
+      var o = g[key] || (g[key] = { key: key, kinds: ks.length, name: ks.map(function (k) { return m[k][1]; }).join(' + '), orders: [] });
+      o.orders.push([sum, i, u]);
+    });
+    for (var k in g) if (Object.prototype.hasOwnProperty.call(g, k)) list.push(g[k]);
+    function rank(o) { return o.kinds === 1 ? 0 : o.kinds ? 1 : 2; }
+    function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+    list.sort(function (a, b) {
+      var x = a.orders.length, y = b.orders.length, big = (y >= ST.MIN) - (x >= ST.MIN);
+      return rank(a) - rank(b) || big || (x >= ST.MIN ? y - x : 0) || cmp(a.name.toUpperCase(), b.name.toUpperCase()) || cmp(a.key, b.key);
+    });
+    list.forEach(function (o) {
+      var from = n + 1, own = o.orders.length >= ST.MIN && map.filter(function (x) { return x[3]; }).length < ST.LINES;
+      o.orders.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).forEach(function (x) { out.push(x[2]); n += x[2].ids.length; });
+      var name = own ? o.name : rank(o) === 0 ? 'Other products, A to Z' : rank(o) === 1 ? 'Other orders with 2 or more products' : 'No product found, read the sticker', last = map[map.length - 1];
+      if (!own && last && last[2] === name) last[1] = n; else map.push([from, n, name, own]);
+    });
+    return { use: out, map: map };
+  }
+  // Bảng số sticker, nằm dưới khung tên list.
+  function stMap(doc, job) {
+    var st = doc.querySelector('[data-bssg="sl-stamp"]');
+    if (!job.map || !st || doc.querySelector('[data-bssg="st-map"]')) return;
+    var d = doc.createElement('div');
+    d.setAttribute('data-bssg', 'st-map');
+    d.style.cssText = 'border-top:2px solid #000;padding:.8cqw 1.5cqw;font-size:3.4cqw;line-height:1.2';
+    d.innerHTML = '<div style="font-size:2.9cqw">Stickers in this order. Only when you scan the barcode of this sheet to print them:</div>' + job.map.map(function (x) {
+      return '<div style="display:flex;gap:2cqw;break-inside:avoid"><b style="flex:0 0 17cqw">' + x[0] + (x[1] > x[0] ? '-' + x[1] : '') + '</b><span style="flex:1;min-width:0;overflow-wrap:anywhere">' + escapeHtml(x[2].length > 70 ? x[2].slice(0, 69) + '…' : x[2]) + '</span><b style="flex:none">' + (x[1] - x[0] + 1) + '</b></div>';
+    }).join('');
+    st.appendChild(d);
+  }
+
   function slOpen(w, p, withDone) {
-    var use = withDone ? p.todo.concat(p.done) : p.todo, ids = [], seen = {}, items = 0, combo = false, i, k, notes = [];
+    var use = withDone ? p.todo.concat(p.done) : p.todo, map = null, ids = [], seen = {}, items = 0, combo = false, i, k, notes = [];
+    if (stOn()) {
+      // Hai đơn chung một mã BigSeller thì số thứ tự sẽ lệch → bỏ trùng trước khi đánh số.
+      var once = {}, uniq = use.every(function (u) { return u.ids.every(function (x) { return !once[x] && (once[x] = 1); }); });
+      var so = stSort(use); use = so.use; if (uniq) map = so.map;
+    }
     for (i = 0; i < use.length; i++) { items += use[i].qty; combo = combo || use[i].combo; for (k = 0; k < use[i].ids.length; k++) if (!seen[use[i].ids[k]]) { seen[use[i].ids[k]] = 1; ids.push(use[i].ids[k]); } }
     if (p.done.length) notes.push(p.done.length + ' orders already shipped' + (withDone ? ' (on this sheet)' : ' (not on this sheet)'));
     if (p.dead.length) notes.push('Not on this sheet: ' + p.dead.map(function (x) { return x[0] + ' (' + x[1] + ')'; }).join(', '));
@@ -1357,7 +1436,7 @@
       dash = 'Same product, only the dash in the code is different (' + p.dash.length + ' orders). File = BigSeller: ' + pairs.slice(0, 4).join(', ') + (pairs.length > 4 ? ' and ' + (pairs.length - 4) + ' more' : '') + '.';
     }
     var job = { name: p.name, dash: dash, gone: p.dead.length, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
-      packages: ids.length, items: items, combo: combo, notes: notes, key: SL.KEY_PREFIX + Date.now() + '-phmp' };
+      packages: ids.length, items: items, combo: combo, notes: notes, map: map, key: SL.KEY_PREFIX + Date.now() + '-phmp' };
     var v = ids.join(','), saved = false;
     // sessionStorage của tab in là đủ (thử thật 28/12) → không làm đầy thêm localStorage của BigSeller.
     try { w.sessionStorage.setItem(job.key, v); saved = true; } catch (e1) {}
@@ -1378,6 +1457,18 @@
     for (var o = 0; o < sel.options.length - 1; o++) if (sel.options[o].value === name) nx = sel.options[o + 1].value;
     sel.value = nx && day && nx.indexOf(day[0]) >= 0 ? nx : name;
     slInfo();
+  }
+
+  // Nút mở trang quét in của BigSeller, chỉ hiện trên máy đang bật thử.
+  function slStickBtn() {
+    var old = slBox && slBox.querySelector('[data-sl="scan"]');
+    if (!slBox) return;
+    if (!stOn()) { if (old) old.remove(); return; }
+    if (old) return;
+    var b = mpButton('Print stickers (Scan to Print)', false);
+    b.setAttribute('data-sl', 'scan'); b.style.cssText += ';display:block;width:100%;margin:8px 0 0;font-size:15px;padding:8px';
+    b.addEventListener('click', function () { window.open(ST.SCAN_URL, '_blank'); });
+    slQ('btns').appendChild(b);
   }
 
   function slBuild() {
@@ -1448,6 +1539,7 @@
     slQ('txt').addEventListener('change', function () { if (this.value.trim()) { slAdd(this.value); this.value = ''; } });
     slQ('list').addEventListener('change', function () { slPlanClear(); slEdit = ''; slInfo(); });
     b.addEventListener('click', slPrint);
+    slStickBtn();
     try { var old = JSON.parse(sessionStorage.getItem(SL.DATA_KEY) || 'null'); if (old && old.lists && old.people) slData = old; } catch (e) {}
     slFill();
   }
@@ -1681,7 +1773,7 @@
         l.packer = packer; l.picker = picker;
         opened = true; ltSheet = name;      // tờ in hỏng thì khung Lists cũng phải báo đỏ
         slOpen(w, { name: name, picker: picker, packer: packer, total: l.rows.length, last: ltTracks[ltTracks.length - 1], done: [], diff: [], dead: gone,
-          todo: use.map(function (x) { return { ids: [x.id], qty: (x.orderItemList || []).reduce(function (a, it) { return a + (Number(it.quantity) || 0); }, 0), combo: combo }; }), lines: gone.concat([0]).map(function () { return 'Made from BigSeller orders.'; }) }, false);
+          todo: use.map(function (x) { return { rows: [x], ids: [x.id], qty: (x.orderItemList || []).reduce(function (a, it) { return a + (Number(it.quantity) || 0); }, 0), combo: combo }; }), lines: gone.concat([0]).map(function () { return 'Made from BigSeller orders.'; }) }, false);
         ltQ('packer').value = '';
         ltMsg(name + ' is given to ' + packer + '. ' + use.length + ' orders.' + (gone.length ? '\n' + gone.length + ' not on the sheet (see the note on it).' : '') + '\nNow print the labels: press Copy tracking numbers, paste in the BigSeller search box, then print.', '#16a34a');
       });
@@ -1736,6 +1828,7 @@
     mpRefresh();
     upLink(mpBox);
     try { slBuild(); upLink(slBox); slFromLink(); window.addEventListener('hashchange', slFromLink); } catch (e) { console.error('[Sort Guard] Summary list', e); }
+    try { stFlag(); slStickBtn(); window.addEventListener('hashchange', function () { stFlag(); slStickBtn(); }); } catch (e) { console.error('[Sort Guard] Stickers', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
   }
 
