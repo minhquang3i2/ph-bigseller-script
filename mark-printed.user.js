@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.3
+// @version      3.4
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -42,6 +42,7 @@
 // 2.9 (thử thật 300 đơn): nút Undo chỉ đếm / hiện khi có đơn lần đó đổi chưa in → đã in; dòng tốc độ đặt dưới kết quả.
 //   «Undo last run» = cancelLabelPrint.json: trả cờ «chưa in» nhưng số lần in bị xoá, Order Log giữ dòng cũ (thử thật 14/12, 4 đơn đã in).
 
+// 3.4 (28/12 «có làm tự động được không»): mở link cài đặt một lần là máy tự nối, không phải dán mã.
 // 3.3 (anh 28/12): nút «Summary list» cạnh «Mark printed»: dán link file Pickup, chọn list → mở tờ summary list của
 //   BigSeller có sẵn tên list, picker, packer, last tracking trên đầu tờ. Không đổi trạng thái đơn, không đụng phần Mark printed / Sort Guard.
 
@@ -77,7 +78,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.3';
+  var VERSION = '3.4';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -656,13 +657,14 @@
   }
 
   // ===== 3.3: NÚT CẬP NHẬT =====  (bản cầu nối khai window.__phmpUpdate: tải bản mới, kiểm, lưu; ở đây chỉ gọi rồi tải lại trang)
+  var RELEASE_URL = 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/mark-printed.user.js';
   function upLink(box) {
     var a = mpEl('a', 'color:#1d4ed8;cursor:pointer;text-decoration:underline;font-size:11px;margin-left:6px', 'Update now');
     a.setAttribute('data-bssg', 'update');
     var say = mpEl('span', 'color:#555;font-size:11px;margin-left:6px');
     a.addEventListener('click', function () {
       if (mpBusy) { say.textContent = 'Wait until the current run finishes.'; return; }
-      if (typeof window.__phmpUpdate !== 'function') { say.textContent = 'Not available on this computer yet. Press F5 instead.'; return; }
+      if (typeof window.__phmpUpdate !== 'function') { window.open(RELEASE_URL, '_blank'); say.textContent = 'Click Update in the new tab, then press F5 here.'; return; }
       say.textContent = 'Checking…';
       window.__phmpUpdate().then(function (r) {
         if (r.status !== 'new') { say.textContent = 'v' + VERSION + ' is the latest version.'; return; }
@@ -693,6 +695,7 @@
     LIST_RE: /^SL-[A-Z0-9][A-Z0-9-]*$/i,
     TRACK_RE: /^(?=.*\d)[A-Z0-9-]{8,}$/i,
     PICKUP_GAP: 21,                  // cột AB cách cột G 21 cột
+    LINK_RE: /#phcode=([\w-]{20,})\.(\w{16,})/,   // link cài đặt: …/web/order/index.htm#phcode=<mã triển khai>.<khoá>
     READ_MAX_MS: 60000,
     STAMP_EVERY_MS: 400
   };
@@ -758,13 +761,35 @@
     var m = null; try { m = SL.CONN_RE.exec(localStorage.getItem(SL.CONN_KEY) || ''); } catch (e) {}
     return m ? { url: m[1], key: m[2] } : null;
   }
-  function slConnSet() {
-    var v = slQ('conn').value.trim();
-    if (!SL.CONN_RE.test(v)) { slMsg('Wrong code. Copy the whole line.', '#dc2626'); return; }
-    try { localStorage.setItem(SL.CONN_KEY, v); } catch (e) { slMsg('Browser storage is full. Code not saved.', '#dc2626'); return; }
-    slQ('conn').value = '';
+  // Nhận cả link cài đặt lẫn mã kết nối. Trả mã chuẩn, sai thì ''.
+  function slCode(v) {
+    v = String(v || '').trim();
+    var m = SL.LINK_RE.exec(v);
+    if (m) v = 'https://script.google.com/macros/s/' + m[1] + '/exec#' + m[2];
+    return SL.CONN_RE.test(v) ? v : '';
+  }
+  function slConnSave(code) {
+    try { localStorage.setItem(SL.CONN_KEY, code); } catch (e) { slMsg('Browser storage is full. Setup not saved.', '#dc2626'); return; }
     slConnShow();
+    slData.at = 0;
     slLoad();
+  }
+  function slConnSet() {
+    var code = slCode(slQ('conn').value);
+    if (!code) { slMsg('Wrong link. Copy the whole link.', '#dc2626'); return; }
+    slQ('conn').value = '';
+    slConnSave(code);
+  }
+  // 3.4: mở link cài đặt một lần là xong. Mã nằm sau dấu # nên không gửi lên máy chủ BigSeller; lưu xong xoá khỏi thanh địa chỉ.
+  function slFromLink() {
+    var code = slCode(location.hash);
+    if (!code) return;
+    try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
+    slBox.style.display = 'block'; mpBox.style.display = 'none';
+    var c = slConn();
+    // Máy đã nối với Web app khác thì không cho một link lạ đổi sang chỗ khác.
+    if (c && code.indexOf(c.url + '#') !== 0) { slConnShow(); slMsg('This computer is already set up. Link not used.', '#b45309'); return; }
+    slConnSave(code);
   }
   function slConnShow() {
     var on = !!slConn();
@@ -976,7 +1001,7 @@
     slBox.innerHTML =
       '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Print summary list ' +
       '<span style="float:right;cursor:pointer;font-size:18px" data-sl="close">&times;</span></div>' +
-      '<div data-sl="connbox" style="display:none;background:#fef3c7;padding:8px;border-radius:6px">First time: paste the code from your manager.' +
+      '<div data-sl="connbox" style="display:none;background:#fef3c7;padding:8px;border-radius:6px">First time: open the setup link from your manager, or paste it here.' +
       '<input data-sl="conn" type="password" autocomplete="off" style="' + inp + '"><span data-sl="connbtn"></span></div>' +
       '<div data-sl="main">' +
       '<label style="display:block;font-weight:700">List number<input data-sl="find" autocomplete="off" placeholder="74" style="' + inp + ';font-size:22px;font-weight:700"></label>' +
@@ -1035,7 +1060,7 @@
     mpBuild();
     mpRefresh();
     upLink(mpBox);
-    try { slBuild(); upLink(slBox); } catch (e) { console.error('[Sort Guard] Summary list', e); }
+    try { slBuild(); upLink(slBox); slFromLink(); window.addEventListener('hashchange', slFromLink); } catch (e) { console.error('[Sort Guard] Summary list', e); }
   }
 
   setInterval(tick, 400);

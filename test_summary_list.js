@@ -92,7 +92,7 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   const m2 = () => p2.$eval('[data-sl="msg"]', e => e.textContent), o2 = () => p2.$$eval('[data-sl="list"] option', o => o.map(x => x.value).join());
   await p2.click('[data-bssg="sl-btn"]');
   check('chưa có mã kết nối → hỏi, chưa gọi Google', (await p2.isVisible('[data-sl="conn"]')) && gs.length === 0);
-  await p2.fill('[data-sl="conn"]', 'abc'); await p2.click('[data-sl="connbtn"] button'); check('mã kết nối sai dạng → báo', /Wrong code/.test(await m2()));
+  await p2.fill('[data-sl="conn"]', 'abc'); await p2.click('[data-sl="connbtn"] button'); check('mã kết nối sai dạng → báo', /Wrong link/.test(await m2()));
   await p2.fill('[data-sl="conn"]', URL0 + '#' + KEY); await p2.click('[data-sl="connbtn"] button'); await p2.waitForTimeout(300);
   check('lưu mã → tự đọc file', /Ready. 4 lists/.test(await m2()) && /27-29/.test(await p2.$eval('[data-sl="file"]', e => e.textContent)) && !(await p2.isVisible('[data-sl="conn"]')), await m2());
   check('năm mới: tháng 1 trước tháng 12', (await o2()) === 'SL-LATE-0101-01,SL-0101-2,SL-0101-10,SL-1231-5', await o2());
@@ -116,6 +116,17 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   const [w4] = await Promise.all([ctx.waitForEvent('page'), p2.click('[data-sl="print"]')]); await w4.waitForSelector('[data-bssg="sl-stamp"]');
   check('bấm lại → in bằng list đã đọc', /SL-0101-10/.test(await stamp(w4)));
   check('giao diện không còn tiếng Việt', !/[À-ÖØ-öø-ỹ]/.test(await p2.evaluate(() => [...document.querySelectorAll('[data-bssg]')].map(e => e.textContent).join(' '))));
+  // 3.4: mở link cài đặt
+  const DEP = 'AKtest_-' + 'a'.repeat(20), c3 = await b.newContext(); let hits = 0;
+  await c3.route('**/*', r => { if (/script\.google/.test(r.request().url())) { hits++; const q = JSON.parse(r.request().postData()); return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(q.key === KEY && r.request().url().includes(DEP) ? { ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} } : { ok: false, error: 'Wrong connect code' }) }); } return r.fulfill({ contentType: 'text/html', body: ORDER }); });
+  const p3 = await c3.newPage(); await p3.addInitScript({ content: fs.readFileSync(SCRIPT, 'utf8') });
+  const O = 'https://www.bigseller.com/web/order/index.htm?status=processing', m3 = () => p3.$eval('[data-sl="msg"]', e => e.textContent);
+  await p3.goto(O + '#phcode=' + DEP + '.' + KEY); await p3.waitForTimeout(500);
+  check('mở link cài đặt → tự nối, tự đọc file, mở sẵn khung', /Ready. 1 lists/.test(await m3()) && await p3.isVisible('[data-sl="print"]') && !(await p3.isVisible('[data-sl="conn"]')), await m3());
+  check('mã đã xoá khỏi thanh địa chỉ', p3.url() === O, p3.url());
+  await p3.goto('about:blank'); await p3.goto(O + '#phcode=' + 'B'.repeat(30) + '.' + KEY); await p3.waitForTimeout(400);
+  check('link lạ không đổi được Web app', /already set up/.test(await m3()) && (await p3.evaluate(() => localStorage.bssg_sl_conn_v1)).includes(DEP));
+  await p3.goto('about:blank'); await p3.goto(O); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
   check('mã công khai không chứa khoá', !/macros\/s\/AK/.test(fs.readFileSync(SCRIPT, 'utf8')));
   check('không gửi lệnh ghi nào lên BigSeller', writes.length === 0, writes.length); check('không lỗi JS', errs === 0);
   await b.close(); console.log(fail ? 'Summary list: FAIL ' + fail : 'Summary list: PASS ALL'); process.exit(fail ? 1 : 0);
