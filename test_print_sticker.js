@@ -22,7 +22,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
       if (u.pathname === '/ping') return R({ ok: true, version: '1.0', printers: [] });
       if (u.pathname === '/print') {
         const j = JSON.parse(r.request().postData());
-        if (!H.jobs[j.id]) { H.jobs[j.id] = { state: 'printing', done: 0, pages: j.files.length }; H.seq.push(j); H.live++; H.max = Math.max(H.max, H.live); setTimeout(() => { H.live--; Object.assign(H.jobs[j.id], H.err ? { state: 'error', done: 2, error: H.err } : { state: 'done' }); }, 600); }
+        if (!H.jobs[j.id]) { H.jobs[j.id] = { state: 'printing', done: 0, pages: j.orders.length }; H.seq.push(j); H.live++; H.max = Math.max(H.max, H.live); setTimeout(() => { H.live--; Object.assign(H.jobs[j.id], H.err ? { state: 'error', done: 2, error: H.err } : { state: 'done' }); }, 600); }
         if (H.lost-- > 0) return r.abort(); return R({ ok: true });
       }
       return R(Object.assign({ ok: true }, H.jobs[u.searchParams.get('id')]));
@@ -140,9 +140,9 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   for (const [sl, pr] of [['SL2612280001', 1], ['SL2612280002', 0], ['SL2612280003', 2]]) { cur = pr; await scan(sl); }
   await p.waitForTimeout(500); await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = false; }); await p.click('[data-ps-slot="1"] input'); await p.screenshot({ path: '/tmp/ps3.png' });
   await idle();
-  check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.files.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.files.length])));
+  check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.orders.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.orders.length])));
   check('helper: ba máy chạy cùng lúc', H.max === 3, H.max);
-  check('helper: file hàng giống nhau liền nhau', H.seq[0].files.map(x => +/(\d+)\.pdf/.exec(x)[1]).join() === '1004,1002,1000,1003,1001');
+  check('helper: file hàng giống nhau liền nhau', H.seq[0].orders.join() === [1004, 1002, 1000, 1003, 1001].map(i => db[i].platformOrderId).join());
   check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && H.seq[0].title.qr.length === 21 && /^[01]{21}$/.test(H.seq[0].title.qr[20]) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0].join('|') === 'List: 5 orders|5 stickers' && /Printer 2$/.test(H.seq[0].title.rows[3][1]), JSON.stringify(H.seq[0].title));
   jobs.length = 0; const n0 = H.seq.length; for (const i of range(15, 24)) printed.delete(i); SLS.SL2612280004 = [1016, 1018, 1020, 1015, 1017, 1019, 1021];
   await scan('SL2612280004'); await idle(); check('helper: vạch xé ở tem cuối mỗi nhóm', JSON.stringify(H.seq[n0].cuts) === '[2]', JSON.stringify(H.seq[n0].cuts)); H.seq.splice(n0, 1);
@@ -152,7 +152,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.err = 'Out of paper'; await scan('SL2612280002'); await idle(); await btn('Print all 5 again'); check('helper: máy in lỗi → dừng, hỏi', /^stop.*stopped at 2 of 5: Out of paper.*Print all 5 again/.test(await top()), await top());
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
-  check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].files.length);
+  check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].orders.length);
   check('không gửi lệnh lạ, không lỗi trang', !bad.length && !errs, bad.join());
   await b.close(); console.log(fail ? 'FAILED ' + fail : 'PASS ALL'); process.exit(fail ? 1 : 0);
 })();

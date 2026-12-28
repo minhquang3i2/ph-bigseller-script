@@ -1,4 +1,4 @@
-# Print sticker helper (PH). Takes sticker PDFs that the BigSeller print plugin saved on this PC and prints them.
+# Print sticker helper (PH). Takes sticker PDFs that the BigSeller print plugin exported on this PC (its printer "Batch Export") and prints them.
 # Every printer has its own line, so 3 printers can work at the same time. One list = one Windows print job, title sticker last.
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
 param([int]$Port = 21420, [string]$Root = '')
@@ -60,6 +60,28 @@ $WORK = {
     $f = WaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
     WaitOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument])
   }
+  # The plugin's own temp files are password protected; the copies in its export folder are not. One folder per export: N-<order code>.pdf, and a .zip next to it when it is finished.
+  # Take the newest finished export that holds exactly the orders of this list, in the order the page asked for. Anything missing or extra: print nothing.
+  function FindExport($orders, $root, $from) {
+    $end = (Get-Date).AddSeconds(60); $why = 'no new export folder'
+    while ($true) {
+      foreach ($dir in @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.CreationTime -ge $from } | Sort-Object CreationTime -Descending)) {
+        $byOrder = @{}; $total = 0
+        foreach ($pdf in @(Get-ChildItem -LiteralPath $dir.FullName -Filter *.pdf -File | Where-Object { $_.Name -match '^\d+-' } | Sort-Object { [int]($_.Name -split '-', 2)[0] })) {
+          $code = ($pdf.BaseName -split '-', 2)[1]; if (-not $byOrder[$code]) { $byOrder[$code] = New-Object System.Collections.Queue }; $byOrder[$code].Enqueue($pdf.FullName); $total++
+        }
+        if (-not @($orders | Where-Object { $byOrder[[string]$_] }).Count) { continue }
+        if (-not (Test-Path -LiteralPath ($dir.FullName + '.zip'))) { $why = 'the export is not finished'; continue }
+        $found = @(); $lost = @()
+        foreach ($code in $orders) { $have = $byOrder[[string]$code]; if ($have -and $have.Count) { $found += $have.Dequeue() } else { $lost += [string]$code } }
+        if ($lost.Count) { $why = 'not in the export: ' + ($lost -join ', '); continue }
+        if ($total -ne $found.Count) { $why = "the export has $total stickers, the list has $($found.Count)"; continue }
+        return $found
+      }
+      if ((Get-Date) -gt $end) { throw "Stickers not ready: $why" }
+      Start-Sleep -Milliseconds 300
+    }
+  }
   function DrawPdf($page, $w, $h) {
     $o = New-Object Windows.Data.Pdf.PdfPageRenderOptions; $o.DestinationWidth = [uint32]$w; $o.DestinationHeight = [uint32]$h
     $m = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
@@ -94,9 +116,10 @@ $WORK = {
     $st = $jobs[$job.id]; $doc = $null
     try {
       $st.state = 'printing'
+      if ($job.orders.Count) { $job.files = @(FindExport $job.orders $job.exportRoot $job.from) }
       # Open every file first: a missing or broken sticker stops the list before anything is on paper.
       $pages = New-Object System.Collections.ArrayList
-      $k = -1; foreach ($p in $job.files) { $k++; try { $d = OpenPdf $p } catch { throw ('Cannot read sticker ' + ($pages.Count + 1) + ' (' + [IO.Path]::GetFileName($p) + ')') }; for ($i = 0; $i -lt $d.PageCount; $i++) { [void]$pages.Add(@($d, $i, (($i -eq $d.PageCount - 1) -and ($job.cuts -contains $k)))) } }
+      $k = -1; foreach ($p in $job.files) { $k++; try { $d = OpenPdf $p } catch { $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }; throw ('Cannot read sticker ' + ($k + 1) + ' (' + [IO.Path]::GetFileName($p) + '): ' + ('0x{0:X8}' -f $ex.HResult)) }; for ($i = 0; $i -lt $d.PageCount; $i++) { [void]$pages.Add(@($d, $i, (($i -eq $d.PageCount - 1) -and ($job.cuts -contains $k)))) } }
       $st.pages = $pages.Count + [int][bool]$job.title
       $doc = New-Object System.Drawing.Printing.PrintDocument
       $doc.DocumentName = $job.name; $doc.PrinterSettings.PrinterName = $printer
@@ -150,11 +173,10 @@ function Printers {      # asking Windows takes 1-2 seconds, so keep the answer 
   if (((Get-Date) - $seen.at).TotalSeconds -gt 15) { $seen.list = @(Get-CimInstance Win32_Printer | ForEach-Object { @{ name = $_.Name; offline = [bool]$_.WorkOffline } }); $seen.at = Get-Date }
   $seen.list
 }
-function GoodFile($f) {
-  try { $full = [IO.Path]::GetFullPath([string]$f) } catch { return $false }
-  if ([IO.Path]::GetExtension($full) -ne '.pdf' -or $full.StartsWith('\\')) { return $false }
-  if ($Root) { return $full.StartsWith([IO.Path]::GetFullPath($Root).TrimEnd('\') + '\', 'OrdinalIgnoreCase') }
-  $full -like '*\BigSeller Print Plugin\*'
+function ExportRoot {
+  if ($Root) { return $Root }
+  $all = Get-PSDrive -PSProvider FileSystem | ForEach-Object { foreach ($d in '', 'Program Files\', 'Program Files (x86)\') { $_.Root + $d + 'BigSeller Print Plugin\temp\batch_export' } }
+  @($all | Where-Object { Test-Path -LiteralPath $_ })[0]
 }
 function Handle($rq, $body) {
   $path = $rq.Url.AbsolutePath
@@ -165,16 +187,17 @@ function Handle($rq, $body) {
   }
   if ($path -eq '/print' -and $rq.HttpMethod -eq 'POST') {
     $j = $body | ConvertFrom-Json; $id = [string]$j.id
-    if (-not $id -or -not $j.printer -or (-not $j.files -and -not $j.title)) { return @{ ok = $false; error = 'bad request' } }
+    if (-not $id -or -not $j.printer -or (-not $j.orders -and -not $j.title)) { return @{ ok = $false; error = 'bad request' } }
     if ($jobs[$id]) { return @{ ok = $true; again = $true } }                 # asked twice: never print twice
     if (-not (Printers | Where-Object { $_.name -eq $j.printer })) { return @{ ok = $false; error = "Printer not found: $($j.printer)" } }
-    foreach ($f in $j.files) { if (-not (GoodFile $f)) { return @{ ok = $false; error = 'A sticker file is outside the plugin folder' } } }
+    $orders = @($j.orders | Where-Object { $_ } | ForEach-Object { [string]$_ }); $exportRoot = ''
+    if ($orders.Count) { $exportRoot = ExportRoot; if (-not $exportRoot) { return @{ ok = $false; error = 'BigSeller plugin export folder not found' } } }
     $q = Line ([string]$j.printer)                                            # before the id is saved, so a failure can be sent again
     $jobs[$id] = [hashtable]::Synchronized(@{ state = 'waiting'; done = 0; pages = 0; error = '' })
     $order.Enqueue($id); while ($order.Count -gt 500) { $jobs.Remove($order.Dequeue()) }
     [PhBox]::Until = (Get-Date).AddSeconds(20)
-    $q.Add(@{ id = $id; name = [string]$j.name; files = @($j.files); cuts = @($j.cuts); title = $j.title })
-    Write-Host ((Get-Date -Format 'HH:mm:ss') + "  $($j.name)  $(@($j.files).Count) stickers  ->  $($j.printer)")
+    $q.Add(@{ id = $id; name = [string]$j.name; files = @(); orders = $orders; exportRoot = $exportRoot; from = (Get-Date).AddMinutes(-10); cuts = @($j.cuts); title = $j.title })
+    Write-Host ((Get-Date -Format 'HH:mm:ss') + "  $($j.name)  $($orders.Count) stickers  ->  $($j.printer)")
     return @{ ok = $true }
   }
   @{ ok = $false; error = 'not found' }
