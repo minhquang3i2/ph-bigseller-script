@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.4
+// @version      5.5
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.4';
+  window.__phmpLoader = '5.5';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.4' };
+  var bundled = { v: '5.5' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.4
+// @version      5.5
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.4';
+  var VERSION = '5.5';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -340,7 +340,7 @@
   }
 
   function tick() {
-    var s = onProcessingPage() && !scIsOpen() ? readSort() : null;      // 5.4: trạm quét che cả trang thì không ai in từ trang này
+    var s = onProcessingPage() && !scIsOpen() ? readSort() : null;      // 5.5: trạm quét che cả trang thì không ai in từ trang này
     var state = !s ? 'none' : (isOk(s) ? 'ok' : 'bad:' + s.id + '|' + s.text);
     if (state.indexOf('bad:') === 0) {
       if (!badSince) badSince = Date.now();
@@ -2165,7 +2165,7 @@
     window.addEventListener('beforeunload', function (ev) { if (psRunning || psJobs.some(function (j) { return j.state === 'run'; })) { ev.preventDefault(); ev.returnValue = ''; } });
   }
 
-  // ===== 5.4: SCAN STATION: picker và packer tự quét thẻ, giờ và khu tự ghi =====
+  // ===== 5.5: SCAN STATION: picker và packer tự quét thẻ, giờ và khu tự ghi =====
   //   Một PC cạnh máy in tem làm trạm. Picker: quét thẻ + 1–4 list, màn hình nói ngay để thùng ở khu nào (khu ít thùng nhất) hoặc đưa cho packer nào.
   //   Quay lại quét thẻ một lần là xong cả đợt. Packer: quét thẻ thì list cũ đóng, trạm giao list kế tiếp và in tem. Packer không tự chọn list.
   //   Lưu ở IndexedDB của máy trạm trước (localStorage của BigSeller hay đầy), ghi vào tab PACKER chạy nền sau, qua phần «nơi ghi» tách riêng ở cuối.
