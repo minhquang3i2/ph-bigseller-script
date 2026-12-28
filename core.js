@@ -1265,8 +1265,8 @@
   //   Sort Merchant SKU của BigSeller không dùng được cho đơn có quà: hai sản phẩm chính nằm xen kẽ nhau.
   var ST = {
     ON_KEY: 'bssg_stickers', SCAN_URL: '/web/order/scanToPrint.htm',
-    GIFT: /^(VCPH\d*|TNT2\.2000gift)$/i,      // quà, voucher: đơn nào cũng có, không dùng để xếp
-    MIN: 3, LINES: 12                         // nhóm từ 3 đơn mới có dòng riêng, tối đa 12 dòng
+    GIFT: /^(VCPH\d*|TNT2\.2000gift)$/i,      // quà, voucher: không dùng để xếp. Cùng LT.IGNORE (thankyoucard, test) là 6 mã anh đã duyệt 28/12
+    MIN: 3, LINES: 24                         // họ từ 3 đơn mới tách tập riêng, tối đa 24 tập một list
   };
   window.__bssgST = ST;
   function stOn() { try { return localStorage.getItem(ST.ON_KEY) === 'on'; } catch (e) { return false; } }
@@ -1294,31 +1294,63 @@
     });
     return m;
   }
-  // Đơn một sản phẩm trước: nhóm nhiều đơn lên đầu, nhóm lẻ theo tên A→Z. Đơn nhiều sản phẩm để cuối. Trong nhóm: số lượng ít trước.
-  // Trả { use: đơn đã xếp, map: [[từ, đến, tên], …] }. Mỗi mã đơn BigSeller (kiện) là một sticker.
+  // Xếp thành từng tập để packer xé ra (28/12):
+  //   đơn một sản phẩm trước, các họ hàng theo tên A→Z; cùng mã, chỉ khác đuôi (-1, -2, -CB4) là một họ, nằm cạnh nhau.
+  //   Họ có từ MIN đơn: mỗi màu/cỡ một tập, kể cả màu chỉ có 1 đơn (anh chốt 28/12). Họ ít đơn hơn gom chung một tập A→Z.
+  //   Đơn nhiều sản phẩm để cuối: giống hệt nhau từ MIN đơn là một tập, còn lại gom một tập. Món giá 0 vẫn là sản phẩm.
+  // Trả { use: đơn đã xếp, map: [[từ, đến, tên, có tên riêng], …], cuts: mã đơn cuối mỗi tập }. Mỗi mã đơn BigSeller (kiện) là một sticker.
+  function stCmp(a, b) { return a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' }) || (a < b ? -1 : a > b ? 1 : 0); }
   function stSort(use) {
-    var g = {}, list = [], out = [], map = [], n = 0;
+    var g = {}, fam = {}, fams = [], few = [], mixes = [], none = [], out = [], map = [], cuts = [], n = 0, piles;
     use.forEach(function (u, i) {
-      var m = stGoods(u.rows || []), ks = Object.keys(m).sort(), key = ks.join('\n'), sum = 0;
+      var m = stGoods(u.rows || []), ks = Object.keys(m), sum = 0;
+      ks.sort(function (a, b) { return stCmp(m[a][1], m[b][1]) || stCmp(a, b); });
       ks.forEach(function (k) { sum += m[k][0]; });
-      var o = g[key] || (g[key] = { key: key, kinds: ks.length, name: ks.map(function (k) { return m[k][1]; }).join(' + '), orders: [] });
+      var key = ks.slice().sort().join('\n'), o = g[key] || (g[key] = { key: key, sku: ks[0], kinds: ks.length, name: ks.map(function (k) { return m[k][1]; }).join(' + '), orders: [] });
       o.orders.push([sum, i, u]);
     });
-    for (var k in g) if (Object.prototype.hasOwnProperty.call(g, k)) list.push(g[k]);
-    function rank(o) { return o.kinds === 1 ? 0 : o.kinds ? 1 : 2; }
-    function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
-    list.sort(function (a, b) {
-      var x = a.orders.length, y = b.orders.length, big = (y >= ST.MIN) - (x >= ST.MIN);
-      return rank(a) - rank(b) || big || (x >= ST.MIN ? y - x : 0) || cmp(a.name.toUpperCase(), b.name.toUpperCase()) || cmp(a.key, b.key);
+    function byName(a, b) { return stCmp(a.name, b.name) || stCmp(a.key, b.key); }
+    function size(list) { return list.reduce(function (t, o) { return t + o.orders.length; }, 0); }
+    Object.keys(g).forEach(function (k) {
+      var o = g[k];
+      if (!o.kinds) none.push(o);
+      else if (o.kinds > 1) mixes.push(o);
+      else { var f = o.sku.replace(/-(\d+|CB[^-]*(-BOX)?)$/, ''); if (!fam[f]) fams.push(fam[f] = []); fam[f].push(o); }
     });
-    list.forEach(function (o) {
-      var from = n + 1, own = o.orders.length >= ST.MIN && map.filter(function (x) { return x[3]; }).length < ST.LINES;
-      o.orders.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).forEach(function (x) { out.push(x[2]); n += x[2].ids.length; });
-      var name = own ? o.name : rank(o) === 0 ? 'Other products, A to Z' : rank(o) === 1 ? 'Other orders with 2 or more products' : 'No product found, read the sticker', last = map[map.length - 1];
-      if (!own && last && last[2] === name) last[1] = n; else map.push([from, n, name, own]);
+    fams.forEach(function (f) { f.sort(byName); });
+    fams.sort(function (a, b) { return byName(a[0], b[0]); });
+    mixes.sort(byName);
+    // min: số đơn để có tập riêng. List quá nhiều tập thì nâng dần cho bảng vừa tờ.
+    function cut(min) {
+      var res = [], rest = [];
+      few = [];
+      function add(name, list, own) { if (list.length) res.push({ name: name, list: list, own: own }); }
+      fams.forEach(function (f) {
+        if (size(f) < min) { few = few.concat(f); return; }
+        f.forEach(function (o) { add(o.name, [o], true); });
+      });
+      add('Other products, A to Z', few, false);
+      mixes.forEach(function (o) { if (o.orders.length >= min) add(o.name, [o], true); else rest.push(o); });
+      add('Other orders with 2 or more products', rest, false);
+      add('No product found, read the sticker', none, false);
+      return res;
+    }
+    for (var min = ST.MIN; (piles = cut(min)).length > ST.LINES && min < use.length; min++);
+    piles.forEach(function (p) {
+      var from = n + 1;
+      p.list.forEach(function (o) {
+        o.orders.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).forEach(function (x) { out.push(x[2]); n += x[2].ids.length; });
+      });
+      map.push([from, n, p.name, p.own]);
+      cuts.push(out[out.length - 1].ids.slice(-1)[0]);
     });
-    return { use: out, map: map };
+    return { use: out, map: map, cuts: cuts };
   }
+  // Cho phần in sticker: rows = đơn BigSeller sẽ in → thứ tự in, và đơn nào là sticker cuối của một tập (chỗ kẻ vạch xé).
+  ST.plan = function (rows) {
+    var seen = {}, so = stSort(rows.filter(function (r) { return !seen[r.id] && (seen[r.id] = 1); }).map(function (r) { return { ids: [r.id], rows: [r] }; }));
+    return { ids: so.use.map(function (u) { return u.ids[0]; }), cuts: so.cuts, map: so.map };
+  };
   // Bảng số sticker, nằm dưới khung tên list.
   function stMap(doc, job) {
     var st = doc.querySelector('[data-bssg="sl-stamp"]');
