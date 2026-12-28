@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.5
+// @version      5.6
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.5';
+  var VERSION = '5.6';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1663,7 +1663,7 @@
   function psPick(job) {               // chữ gõ tay → một tên list, không chắc thì hỏi
     var q = job.text, ask = slAsk(q), names = Object.keys(slData.lists), full = names.filter(function (n) { return n.toUpperCase() === q; });
     if (full.length) return full[0];
-    if (!names.length) throw new Error('No lists here yet. Open Summary list and read the Pickup file, or scan the QR code.');
+    if (!names.length) throw new Error(slConn() ? 'Cannot read the Pickup file. Open Summary list, press Refresh, then try again.' : 'This computer is not set up. Ask the manager for the setup link and open it one time.');
     names = slOrder(ask && !ask.no ? [] : names.filter(function (n) { return slHit(n, q, ask) && (!ask || ask.late || !/LATE/.test(n)); }), false);
     if (!names.length) throw new Error('List not found: ' + q);
     var now = names.filter(function (n) { return slDay(n) === 0; });
@@ -1982,6 +1982,17 @@
       setTimeout(function () { if (job.state === 'ask' && psJobs.indexOf(job) >= 0) { psJobs.splice(psJobs.indexOf(job), 1); psDraw(); } }, PS.IDLE_MS);      // người sau không bấm nhầm Enter của người trước
     }).catch(function (e) { if (psJobs.indexOf(job) >= 0) { job.ask = e.ask || null; psSet(job, e.message, 'stop'); } });
   }
+  // Đang gõ: gợi ý list, đúng số trước, rồi list hôm nay, rồi các ngày khác. Bấm vào gợi ý là in luôn (đã thấy tên list, packer, số đơn).
+  function psHints(text) {
+    var q = String(text || '').trim().toUpperCase(), a = slAsk(q), log = {}, near = a && a.no ? { late: a.late, day: a.day, no: '' } : a;
+    if (!q || /^SL\d{5,}/.test(q) || (a && !a.no && !a.day && !a.late)) return [];
+    function no(n) { return n.slice(n.lastIndexOf('-') + 1).replace(/^0+/, ''); }
+    psLog().forEach(function (x) { log[x.list] = x; });
+    var names = slOrder(Object.keys(slData.lists).filter(function (n) { return slHit(n, q, near) && (!a || !a.no || no(n).indexOf(a.no) === 0); }), !!a && !a.late);
+    if (a && a.no) names = names.filter(function (n) { return no(n) === a.no; }).concat(names.filter(function (n) { return no(n) !== a.no; }));
+    if (names.some(function (n) { return slDay(n) === 0; }) && !(a && a.day)) names = names.filter(function (n) { return slDay(n) === 0; });
+    return names.slice(0, 5).map(function (n) { return { name: n, packer: (slData.people[n] || {}).packer || '', orders: slData.lists[n].length, old: slDay(n) !== 0, done: log[n] }; });
+  }
   function psAsked(i) { return psJobs.filter(function (j) { return j.state === 'ask' && j.printer === psSlots()[i]; })[0]; }
   function psYes(j, a) {
     var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k];
@@ -2020,14 +2031,27 @@
       if (!name) return;
       var c = PS.COLORS[i], d = mpEl('div', 'flex:1 1 0;min-width:0;border:3px solid ' + c + ';border-radius:10px;padding:8px;box-sizing:border-box',
         '<div style="background:' + c + ';color:#fff;border-radius:6px;text-align:center;font-weight:700;font-size:15px;padding:4px">PRINTER<div style="font-size:52px;line-height:1">' + (i + 1) + '</div></div>' +
-        '<input autocomplete="off"><div data-ps="off" style="font-weight:700;color:#dc2626"></div><div data-ps="jobs"></div>');
+        '<input autocomplete="off"><div data-ps="hints"></div><div data-ps="off" style="font-weight:700;color:#dc2626"></div><div data-ps="jobs"></div>');
       d.setAttribute('data-ps-slot', i);
-      var e = d.querySelector('input'), tm = 0;
+      var e = d.querySelector('input'), tm = 0, hints = d.querySelector('[data-ps="hints"]'), on = -1, list = [];
       e.style.cssText = 'width:100%;box-sizing:border-box;font:700 22px ' + FONT + ';padding:12px 8px;margin-top:8px;border:3px solid ' + c + ';border-radius:6px;text-align:center;color:#111;outline:none';
       function look() { var on = document.activeElement === e; e.placeholder = on ? 'LIST NO. OR SCAN' : 'Click here'; e.style.background = on ? '#fef08a' : '#fff'; d.style.boxShadow = on ? '0 0 0 5px ' + c : 'none'; }
+      function take(n) { e.value = ''; hint(); psAdd(n, null, psSlots()[i]); psHome(); }
+      function hint(keep) {
+        list = psHints(e.value); if (!keep || on >= list.length) on = -1; hints.innerHTML = '';
+        list.forEach(function (h, k) {
+          var b = mpEl('div', 'border:2px solid ' + (k === on ? c : '#cbd5e1') + ';background:' + (k === on ? '#fef08a' : '#fff') + ';border-radius:6px;padding:6px 8px;margin-top:4px;cursor:pointer',
+            '<b style="font-size:18px">' + escapeHtml(h.name) + '</b><div style="font-size:13px;color:#475569">' + escapeHtml((h.packer || 'no packer yet') + ' · ' + h.orders + ' orders') + (h.old ? ' · <b style="color:#b45309">not today</b>' : '') + (h.done ? ' · <b style="color:#dc2626">printed ' + escapeHtml(String(h.done.at).slice(-5)) + '</b>' : '') + '</div>');
+          b.setAttribute('data-ps-hint', h.name);
+          b.addEventListener('mousedown', function (ev) { ev.preventDefault(); });      // giữ con trỏ trong ô
+          b.addEventListener('click', function (ev) { ev.stopPropagation(); take(h.name); });
+          hints.appendChild(b);
+        });
+      }
       function rest() { clearTimeout(tm); if (psMany()) tm = setTimeout(function () { e.value = ''; e.blur(); }, PS.IDLE_MS); }
-      e.addEventListener('focus', function () { psMsg(''); look(); rest(); }); e.addEventListener('blur', function () { clearTimeout(tm); look(); });
-      e.addEventListener('keydown', function (ev) { rest(); ev.stopPropagation(); if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; psScan(i, t); });
+      e.addEventListener('focus', function () { psMsg(''); look(); rest(); psFresh().then(function () { hint(true); }); }); e.addEventListener('blur', function () { clearTimeout(tm); look(); hints.innerHTML = ''; });
+      e.addEventListener('input', function () { hint(); });
+      e.addEventListener('keydown', function (ev) { rest(); ev.stopPropagation(); if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && list.length) { ev.preventDefault(); on = (on + (ev.key === 'ArrowDown' ? 1 : on < 0 ? 0 : -1) + list.length) % list.length; hint(true); return; } if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; if (on >= 0 && list[on]) { take(list[on].name); return; } this.value = ''; hint(); psScan(i, t); });
       d.addEventListener('click', function (ev) { if (ev.target.tagName !== 'BUTTON') e.focus(); });      // bấm chỗ nào trong khung cũng được
       look(); box.appendChild(d);
     });

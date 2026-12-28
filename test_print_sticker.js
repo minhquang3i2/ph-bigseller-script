@@ -165,6 +165,16 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
   check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].orders.length);
+  // gợi ý khi đang gõ
+  const hints = () => p.$$eval('[data-ps-hint]', a => a.map(e => e.getAttribute('data-ps-hint') + (/not today/.test(e.textContent) ? '*' : '') + (/printed \d/.test(e.textContent) ? '!' : '')));
+  const type = async t => { await p.click(box()); await p.keyboard.type(t); await p.waitForTimeout(30); };
+  const clear = async () => { await p.evaluate(b => { document.querySelector(b).value = ''; }, box()); };
+  cur = 0; printed.clear(); await type('2'); let hh = await hints(); check('gõ 2 → gợi ý list 2 hôm nay trước, rồi LATE 2, không có hôm qua', hh.map(x => x.replace('!', '')).join() === ['SL-' + T + '-2', 'SL-LATE-' + T + '-02'].join(), hh.join()); check('gợi ý ghi rõ list đã in ở máy này', /!$/.test(hh[0]), hh[0]);
+  await clear(); await type('7'); hh = await hints(); check('chỉ có hôm qua → gợi ý kèm «not today»', hh.join().replace('!', '') === 'SL-' + Y + '-7*', hh.join());
+  await clear(); await type('la'); hh = await hints(); check('gõ la → list LATE', hh.length === 1 && /LATE/.test(hh[0]), hh.join());
+  await clear(); await type('SL2612280001'); check('quét mã SL → không gợi ý', !(await hints()).length); await clear();
+  let nq = H.seq.length; await type('2'); await p.click('[data-ps-hint]'); await idle(); check('bấm gợi ý → in luôn, đúng list, đúng máy', H.seq.length === nq + 1 && H.seq[nq].name === 'SL-' + T + '-2' && H.seq[nq].printer === 'P2' && !(await hints()).length, await top());
+  printed.clear(); nq = H.seq.length; await type('2'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); await idle(); check('mũi tên xuống + Enter → in list đang chọn', H.seq.length === nq + 1 && H.seq[nq].name === 'SL-LATE-' + T + '-02', await top());
   // list vừa thêm vào file Pickup: đọc lại file rồi mới tìm
   await p.evaluate(() => { localStorage.setItem('bssg_sl_conn_v1', 'https://script.google.com/macros/s/AKtest/exec#' + 'k'.repeat(64)); window.__bssgPS.AGAIN_MS = 0; });
   H.on = true; printed.clear(); P.printer = 'P1'; await scan('55'); await idle(); check('list mới thêm → tự đọc lại file, thấy list và tên packer', new RegExp('SL-' + T + '-55.*Packer: ANA · 3 orders').test(await top()), await top());

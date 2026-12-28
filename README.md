@@ -40,7 +40,7 @@ The table is right only for stickers printed this way. Stickers printed from the
 
 1. On the PC with the printers: download this repo as ZIP, unzip, double-click `print-helper/start-helper.cmd`. Keep the window open.
 2. BigSeller Orders page > **Print sticker** > **Set up printers**: choose the Windows printer of Printer 1, 2, 3. **Test** prints a number card.
-3. Click the box of a printer, type the list number + Enter, check the name on the screen, Enter again. Or scan the QR code of the summary list, that prints at once. The pile prints by itself, title sticker last.
+3. Click the box of a printer, type the list number and click the right list below, or press Enter, check the name on the screen, and press Enter again. Or scan the QR code of the summary list, that prints at once. The pile prints by itself, title sticker last.
 
 Without the helper the stickers print one list at a time.
 
