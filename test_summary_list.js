@@ -143,7 +143,7 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   // 3.7: link riêng «cài + nối»: chạy đúng thân script mà Web app trả về, và ô dán cũng nhận link này
   const c4 = await b.newContext(); await c4.route('**/*', r => /script\.google/.test(r.request().url()) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} }) }) : r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
   const p4 = await c4.newPage(), core = fs.readFileSync(SCRIPT, 'utf8'); await p4.goto(O); await p4.evaluate(core);
-  await p4.click('[data-bssg="sl-btn"]'); await p4.fill('[data-sl="conn"]', 'https://script.google.com/macros/s/' + DEP + '/exec/ph-mark-printed.user.js?k=' + KEY); await p4.click('[data-sl="connbtn"] *'); await p4.waitForTimeout(400);
+  await p4.click('[data-bssg="sl-btn"]'); await p4.fill('[data-sl="conn"]', 'https://www.tampermonkey.net/script_installation.php#url=' + encodeURIComponent('https://script.google.com/macros/s/' + DEP + '/exec?k=' + KEY + '&file=ph-mark-printed.user.js')); await p4.click('[data-sl="connbtn"] *'); await p4.waitForTimeout(400);
   check('dán link cài vào ô → nối được', /Ready. 1 lists/.test(await p4.$eval('[data-sl="msg"]', e => e.textContent)));
   if (process.env.INSTALL_GS) {
     const g = new Function('PropertiesService', 'ContentService', 'Logger', fs.readFileSync(process.env.INSTALL_GS, 'utf8').replace('PASTE_EXEC_URL', 'https://script.google.com/macros/s/' + DEP + '/exec') + ';return doGet;')(

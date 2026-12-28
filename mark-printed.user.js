@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.8
+// @version      3.9
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.8';
+  var VERSION = '3.9';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -702,7 +702,7 @@
     TRACK_RE: /^(?=.*\d)[A-Z0-9-]{8,}$/i,
     PICKUP_GAP: 21,                  // cột AB cách cột G 21 cột
     LINK_RE: /#phcode=([\w-]{20,})\.(\w{16,})/,   // link cài đặt: …/web/order/index.htm#phcode=<mã triển khai>.<khoá>
-    INST_RE: /^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)\/[\w.-]+\.user\.js\?k=(\w{16,})$/,   // 3.7: link riêng «cài + nối» trong một lần
+    INST_RE: /(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)\?k=(\w{16,})/,   // link riêng «cài + nối» trong một lần (nằm mã hoá trong link tampermonkey.net/script_installation.php#url=…)
     NAME_W: 64, SIDE_W: 30, NAME_MAX: 20,   // % bề ngang tờ in: tên list bên trái, cột người nhặt bên phải, cỡ chữ tối đa
     READ_MAX_MS: 60000,
     STAMP_EVERY_MS: 400,
@@ -779,7 +779,7 @@
     v = String(v || '').trim();
     var m = SL.LINK_RE.exec(v);
     if (m) v = 'https://script.google.com/macros/s/' + m[1] + '/exec#' + m[2];
-    m = SL.INST_RE.exec(v);
+    try { m = SL.INST_RE.exec(decodeURIComponent(v)); } catch (e) { m = null; }
     if (m) v = m[1] + '#' + m[2];
     return SL.CONN_RE.test(v) ? v : '';
   }
