@@ -8,7 +8,7 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 2. Type the list number, for example `74`.
 3. Click **PRINT**.
 
-- First time on a computer: open the install link from your manager, click Install, then open BigSeller. That is all.
+- First time on a computer: install the script, sign in to BigSeller, then open the private setup link once. That is all.
 - New Pickup file: click **New file**, paste the link. Do it on one computer only.
 - The script finds orders in every BigSeller tab and compares each order with the Pickup file (order, products, quantity).
 - All the same: it prints. Something is different: **nothing is printed**, a red box shows every problem. Read it, then choose what to print.
