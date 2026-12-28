@@ -118,15 +118,15 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   check('giao diện không còn tiếng Việt', !/[À-ÖØ-öø-ỹ]/.test(await p2.evaluate(() => [...document.querySelectorAll('[data-bssg]')].map(e => e.textContent).join(' '))));
   // 3.4: mở link cài đặt
   const DEP = 'AKtest_-' + 'a'.repeat(20), c3 = await b.newContext(); let hits = 0;
-  await c3.route('**/*', r => { if (/script\.google/.test(r.request().url())) { hits++; const q = JSON.parse(r.request().postData()); return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(q.key === KEY && r.request().url().includes(DEP) ? { ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} } : { ok: false, error: 'Wrong connect code' }) }); } return r.fulfill({ contentType: 'text/html', body: ORDER }); });
+  await c3.route('**/*', r => { if (/script\.google/.test(r.request().url())) { hits++; const q = JSON.parse(r.request().postData()); return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(q.key === KEY && r.request().url().includes(DEP) ? { ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} } : { ok: false, error: 'Wrong connect code' }) }); } return r.fulfill({ contentType: 'text/html', body: ORDER.replace('<body>', '<body><script>history.replaceState(null,"","/web/order/index.htm?status=new")</script>') }); });
   const p3 = await c3.newPage(); await p3.addInitScript({ content: fs.readFileSync(SCRIPT, 'utf8') });
-  const O = 'https://www.bigseller.com/web/order/index.htm?status=processing', m3 = () => p3.$eval('[data-sl="msg"]', e => e.textContent);
+  const O = 'https://www.bigseller.com/web/order/index.htm', m3 = () => p3.$eval('[data-sl="msg"]', e => e.textContent);
   await p3.goto(O + '#phcode=' + DEP + '.' + KEY); await p3.waitForTimeout(500);
   check('mở link cài đặt → tự nối, tự đọc file, mở sẵn khung', /Ready. 1 lists/.test(await m3()) && await p3.isVisible('[data-sl="print"]') && !(await p3.isVisible('[data-sl="conn"]')), await m3());
-  check('mã đã xoá khỏi thanh địa chỉ', p3.url() === O, p3.url());
+  check('mã đã xoá khỏi thanh địa chỉ', p3.url() === O + '?status=new', p3.url());
   await p3.goto('about:blank'); await p3.goto(O + '#phcode=' + 'B'.repeat(30) + '.' + KEY); await p3.waitForTimeout(400);
   check('link lạ không đổi được Web app', /already set up/.test(await m3()) && (await p3.evaluate(() => localStorage.bssg_sl_conn_v1)).includes(DEP));
-  await p3.goto('about:blank'); await p3.goto(O); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
+  await p3.reload(); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
   check('mã công khai không chứa khoá', !/macros\/s\/AK/.test(fs.readFileSync(SCRIPT, 'utf8')));
   check('không gửi lệnh ghi nào lên BigSeller', writes.length === 0, writes.length); check('không lỗi JS', errs === 0);
   await b.close(); console.log(fail ? 'Summary list: FAIL ' + fail : 'Summary list: PASS ALL'); process.exit(fail ? 1 : 0);

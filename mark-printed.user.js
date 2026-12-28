@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.4
+// @version      3.5
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -78,7 +78,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.4';
+  var VERSION = '3.5';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -781,10 +781,14 @@
     slConnSave(code);
   }
   // 3.4: mở link cài đặt một lần là xong. Mã nằm sau dấu # nên không gửi lên máy chủ BigSeller; lưu xong xoá khỏi thanh địa chỉ.
-  function slFromLink() {
-    var code = slCode(location.hash);
+  // 3.5: trang thật đổi địa chỉ thành ?status=new và làm mất phần # trước khi script chạy → đọc địa chỉ lúc mở trang.
+  // Link KHÔNG được có «?status=…»: khi đó BigSeller gộp phần # vào tham số và gửi lên máy chủ.
+  function slFromLink(ev) {
+    var first = '';
+    if (!ev) { try { first = performance.getEntriesByType('navigation')[0].name; } catch (e) {} }
+    var code = slCode(location.hash) || slCode(first);
     if (!code) return;
-    try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {}
+    if (location.hash) { try { history.replaceState(history.state, '', location.pathname + location.search); } catch (e) {} }
     slBox.style.display = 'block'; mpBox.style.display = 'none';
     var c = slConn();
     // Máy đã nối với Web app khác thì không cho một link lạ đổi sang chỗ khác.
