@@ -1,9 +1,9 @@
 # Print sticker helper (PH). Takes sticker PDFs that the BigSeller print plugin exported on this PC (its printer "Batch Export") and prints them.
 # Every printer has its own line, so 3 printers can work at the same time. One list = one Windows print job, title sticker last.
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
-param([int]$Port = 21420, [string]$Root = '')
+param([int]$Port = 21420, [string]$Root = '', [string]$Flag = '', [int]$Idle = 900)
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.2'
+$VERSION = '1.3'
 $ORIGINS = @('https://www.bigseller.com', 'https://bigseller.com')
 
 $CS = @'
@@ -213,8 +213,13 @@ try { $l.Start() } catch { Write-Host 'The sticker helper is already running. Yo
 Add-Type -TypeDefinition $BOX; [PhBox]::Start()
 $Host.UI.RawUI.WindowTitle = 'Sticker helper - keep this window open'
 Write-Host "Sticker helper $VERSION is ready. Keep this window open."
+$last = [DateTime]::MinValue      # no request yet = nobody is using it
 while ($l.IsListening) {
-  $c = $l.GetContext(); $rq = $c.Request; $rs = $c.Response
+  $wait = $l.GetContextAsync()
+  while (-not $wait.Wait(1000)) {      # launcher.ps1 has a new version ready: stop only when no list is waiting or printing and no page asked anything for 15 minutes
+    if ($Flag -and ((Get-Date) - $last).TotalSeconds -gt $Idle -and (Test-Path -LiteralPath $Flag) -and -not @($jobs.Values | Where-Object { $_.state -eq 'waiting' -or $_.state -eq 'printing' }).Count) { $l.Stop(); [Environment]::Exit(75) }
+  }
+  $last = Get-Date; $c = $wait.Result; $rq = $c.Request; $rs = $c.Response
   try {
     $o = [string]$rq.Headers['Origin']
     if ($ORIGINS -notcontains $o) { $rs.StatusCode = 403; continue }

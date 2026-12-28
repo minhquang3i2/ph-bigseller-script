@@ -42,6 +42,8 @@ The table is right only for stickers printed this way. Stickers printed from the
 2. BigSeller Orders page > **Print sticker** > **Set up printers**: choose the Windows printer of Printer 1, 2, 3. **Test** prints a number card.
 3. Click the box of a printer, type the list number and click the right list below, or press Enter, check the name on the screen, and press Enter again. Or scan the QR code of the summary list, that prints at once. The pile prints by itself, title sticker last.
 
+The helper updates itself: `launcher.ps1` downloads a newer `print-helper.ps1` from `main`, tries it on another port, and switches only after 15 minutes without use and with no list printing. If it fails, the old version stays. To release a helper version, raise `$VERSION` in `print-helper.ps1`. `launcher.ps1` and `start-helper.cmd` do not update themselves.
+
 Without the helper the stickers print one list at a time.
 
 ## For developers
