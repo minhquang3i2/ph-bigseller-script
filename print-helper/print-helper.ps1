@@ -3,7 +3,7 @@
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
 param([int]$Port = 21420, [string]$Root = '')
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.1'
+$VERSION = '1.2'
 $ORIGINS = @('https://www.bigseller.com', 'https://bigseller.com')
 
 $CS = @'
@@ -123,6 +123,8 @@ $WORK = {
       $pages = New-Object System.Collections.ArrayList
       $k = -1; foreach ($p in $job.files) { $k++; try { $d = OpenPdf $p } catch { $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }; throw ('Cannot read sticker ' + ($k + 1) + ' (' + [IO.Path]::GetFileName($p) + '): ' + ('0x{0:X8}' -f $ex.HResult)) }; for ($i = 0; $i -lt $d.PageCount; $i++) { [void]$pages.Add(@($d, $i, (($i -eq $d.PageCount - 1) -and ($job.cuts -contains $k)))) } }
       $st.pages = $pages.Count + [int][bool]$job.title
+      # Some orders have a 2-page sticker: the title must say how many stickers really come out.
+      if ($job.title -and $pages.Count) { foreach ($r in $job.title.rows) { $r[1] = [string]$r[1] -replace '^\d+ stickers', ('' + $pages.Count + ' stickers') } }
       $doc = New-Object System.Drawing.Printing.PrintDocument
       $doc.DocumentName = $job.name; $doc.PrinterSettings.PrinterName = $printer
       if (-not $doc.PrinterSettings.IsValid) { throw "Printer not found: $printer" }
