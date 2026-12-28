@@ -79,9 +79,9 @@ $WORK = {
       $g.DrawString($text, $f, $B, [single]$pad, [single]$script:ty, $fmt); $script:ty += $px * 1.12; $f.Dispose()
     }
     $script:ty = $y
-    foreach ($b in $t.big) { & $line ([string]$b[0]) $b[1] $true }
+    foreach ($row in $t.big) { & $line ([string]$row[0]) $row[1] $true }      # not $b: PowerShell would overwrite the brush $B
     $g.FillRectangle($B, [single]$pad, [single]$script:ty, [single]$in, [single]($H * 0.006)); $script:ty += $H * 0.02
-    foreach ($r in $t.rows) { if ($r[0]) { & $line ([string]$r[0]) 0.026 $false }; & $line ([string]$r[1]) 0.058 $true; $script:ty += $H * 0.008 }
+    foreach ($r in $t.rows) { if ($r[0]) { & $line ([string]$r[0]) 0.026 $false }; & $line ([string]$r[1]) 0.05 $true; $script:ty += $H * 0.008 }
     $sum = 0; foreach ($c in $t.bars.ToCharArray()) { $sum += [int][string]$c }
     $m = [Math]::Max(1, [Math]::Floor($in * 0.96 / $sum)); $x = [int](($W - $m * $sum) / 2); $bh = [int]($H * 0.12); $by = [int]($H - $pad - $bh - $H * 0.045); $k = 0
     foreach ($c in $t.bars.ToCharArray()) { $n = [int][string]$c * $m; if ($k % 2 -eq 0) { $g.FillRectangle($B, [int]$x, $by, [int]$n, $bh) }; $x += $n; $k++ }
@@ -142,9 +142,13 @@ function Line($printer) {
     [void]$p.AddScript($WORK).AddArgument($q).AddArgument($jobs).AddArgument($printer).AddArgument($CS); [void]$p.BeginInvoke()
     $lines[$printer] = @{ q = $q; p = $p }
   }
-  $lines[$printer].q
+  , $lines[$printer].q                                                      # the comma keeps an empty queue from turning into nothing
 }
-function Printers { @(Get-CimInstance Win32_Printer | ForEach-Object { @{ name = $_.Name; offline = [bool]$_.WorkOffline } }) }
+$seen = @{ at = [DateTime]::MinValue; list = @() }
+function Printers {      # asking Windows takes 1-2 seconds, so keep the answer for a short time
+  if (((Get-Date) - $seen.at).TotalSeconds -gt 15) { $seen.list = @(Get-CimInstance Win32_Printer | ForEach-Object { @{ name = $_.Name; offline = [bool]$_.WorkOffline } }); $seen.at = Get-Date }
+  $seen.list
+}
 function GoodFile($f) {
   try { $full = [IO.Path]::GetFullPath([string]$f) } catch { return $false }
   if ([IO.Path]::GetExtension($full) -ne '.pdf' -or $full.StartsWith('\\')) { return $false }
@@ -164,10 +168,11 @@ function Handle($rq, $body) {
     if ($jobs[$id]) { return @{ ok = $true; again = $true } }                 # asked twice: never print twice
     if (-not (Printers | Where-Object { $_.name -eq $j.printer })) { return @{ ok = $false; error = "Printer not found: $($j.printer)" } }
     foreach ($f in $j.files) { if (-not (GoodFile $f)) { return @{ ok = $false; error = 'A sticker file is outside the plugin folder' } } }
+    $q = Line ([string]$j.printer)                                            # before the id is saved, so a failure can be sent again
     $jobs[$id] = [hashtable]::Synchronized(@{ state = 'waiting'; done = 0; pages = 0; error = '' })
     $order.Enqueue($id); while ($order.Count -gt 500) { $jobs.Remove($order.Dequeue()) }
     [PhBox]::Until = (Get-Date).AddSeconds(20)
-    (Line ([string]$j.printer)).Add(@{ id = $id; name = [string]$j.name; files = @($j.files); cuts = @($j.cuts); title = $j.title })
+    $q.Add(@{ id = $id; name = [string]$j.name; files = @($j.files); cuts = @($j.cuts); title = $j.title })
     Write-Host ((Get-Date -Format 'HH:mm:ss') + "  $($j.name)  $(@($j.files).Count) stickers  ->  $($j.printer)")
     return @{ ok = $true }
   }
