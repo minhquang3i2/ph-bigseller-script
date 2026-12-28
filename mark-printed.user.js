@@ -1,7 +1,92 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      4.2
+// @version      4.3
+// @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
+// @match        https://www.bigseller.com/web/order/*
+// @match        https://bigseller.com/web/order/*
+// @grant        none
+// @run-at       document-idle
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/mark-printed.user.js
+// @downloadURL  https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/mark-printed.user.js
+// ==/UserScript==
+
+// FILE NÀY DO build.py GHÉP RA, đừng sửa tay. Sửa tính năng ở core.js.
+
+// Chạy bản mới nhất trong hai bản: bản đã tải về máy (localStorage) và bản kèm sẵn ở cuối file.
+// 5 phút hỏi link phát một lần. Có bản mới thì lưu lại, rồi tự F5 khi người dùng đã nghỉ tay 3 phút (__phmpIdle).
+// Bản tải về chạy lỗi thì bỏ bản đó, dùng bản kèm sẵn, và không tải lại đúng số bản lỗi đó.
+(function () {
+  'use strict';
+  if (window.__phmpLoader) return;
+  window.__phmpLoader = '4.3';
+  function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
+
+  var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
+  window.__phmpBridge = B;
+  var bundled = { v: '4.3' };
+  var running = '', pending = '';
+
+  function newer(a, b) {
+    var x = String(a).split('.'), y = String(b).split('.');
+    for (var i = 0; i < Math.max(x.length, y.length); i++) { var d = (Number(x[i]) || 0) - (Number(y[i]) || 0); if (d) return d > 0; }
+    return false;
+  }
+  function get(k) { try { return localStorage.getItem(k) || sessionStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function put(k, v) {   // localStorage của BigSeller hay đầy → để tạm ở sessionStorage của tab này
+    try { localStorage.setItem(k, v); try { sessionStorage.removeItem(k); } catch (e0) {} return true; } catch (e) {}
+    try { localStorage.removeItem(k); sessionStorage.setItem(k, v); return true; } catch (e2) { return false; }
+  }
+  function parse(code) {
+    var m = /^\s*\/\/ ==UserScript==[\s\S]*?\/\/ @version\s+(\d+(?:\.\d+)*)[\s\S]*?\/\/ ==\/UserScript==/.exec(code);
+    if (!m || code.indexOf('__phmpStarted') < 0) throw new Error('the release link did not return the script');
+    new Function(code);                            // chỉ dịch thử, chưa chạy: file tải dở / sai cú pháp thì báo lỗi ở đây
+    return { v: m[1], code: code };
+  }
+  function run(c) {
+    try { new Function(c.code)(); } catch (e) { console.error('[PH loader] v' + c.v, e); }
+    if (String(window.__phmpStarted || '') === c.v) { running = c.v; return true; }
+    return false;
+  }
+
+  function start() {
+    var c = null;
+    try { c = JSON.parse(get(B.KEY) || 'null'); } catch (e) {}
+    if (c && c.code && newer(c.v, bundled.v) && c.v !== get(B.BAD_KEY)) {
+      if (run(c)) return;
+      put(B.BAD_KEY, c.v);
+      try { localStorage.removeItem(B.KEY); sessionStorage.removeItem(B.KEY); } catch (e2) {}
+      if (window.__phmpStarted) { running = c.v; return; }   // đã chạy dở: không chạy chồng bản thứ hai, F5 sẽ về bản kèm sẵn
+    }
+    try { bundledRun(); } catch (e3) { console.error('[PH loader] bundled', e3); }
+    running = String(window.__phmpStarted || '');
+  }
+
+  function load(url, opt) {
+    return fetch(url, opt).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); }).then(parse);
+  }
+  // Trả {status: 'new' | 'latest', version}. now = hỏi thẳng API (raw có thể trễ tới 5 phút), lỗi thì quay về raw.
+  function check(now) {
+    var raw = function () { return load(B.RAW, { cache: 'no-store', credentials: 'omit' }); };
+    var p = now ? load(B.API, { cache: 'no-store', credentials: 'omit', headers: { Accept: 'application/vnd.github.raw' } }).catch(raw) : raw();
+    return p.then(function (c) {
+      if (c.v === get(B.BAD_KEY) || !newer(c.v, running || bundled.v)) return { status: 'latest', version: running };
+      if (pending !== c.v) {
+        if (!put(B.KEY, JSON.stringify(c))) throw new Error('browser storage is full');
+        pending = c.v;
+      }
+      return { status: 'new', version: c.v };
+    });
+  }
+  window.__phmpUpdate = function () { return check(true); };
+
+  // Bản kèm sẵn: chạy thẳng, không qua new Function → trang có chặn eval thì vẫn dùng được.
+  function bundledRun() {
+// ==UserScript==
+// @name         BigSeller Mark Printed (PH)
+// @namespace    bigseller-auto-counter
+// @version      4.3
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '4.2';
+  var VERSION = '4.3';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -236,6 +321,11 @@
   // Rảnh = 3 phút không bấm/gõ VÀ (nếu máy có Auto Counter) Auto Counter cũng rảnh → không F5 giữa đợt đóng hàng.
   window.__phmpIdle = function () {
     if (Date.now() - lastInput <= 180000) return false;
+    // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
+    if (mpBusy || slBusy || slWait || slPlan || mpFound) return false;
+    if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
+    var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
+    for (var i = 0; i < md.length; i++) if (md[i].getClientRects().length) return false;
     if (typeof window.__bsacIdle === 'function') { try { return !!window.__bsacIdle(); } catch (e) { return false; } }
     return true;
   };
@@ -1007,21 +1097,47 @@
   // 4.0 (28/12 «cho sản phẩm to ra, lề đang bị chèn»): chữ sản phẩm 15 → 30px, số lượng 40px, chừa lề hai bên (~3mm trên tem 4 inch).
   // BigSeller đặt cứng cột theo px và vòng tròn số lượng theo cỡ chữ cũ (style ngay trên thẻ) → phải ghi đè bằng !important.
   SL.SHEET_CSS = (function () {
-    var G = '.print_group ', H = G + '.summary_col_header>div', I = G + '.summary_col_item>div', w = [45, 27, 12, 16], c = '';
+    var G = '.print_group ', H = G + '.summary_col_header>div', I = G + '.summary_col_item>div', c = '';
     function both(tail, css) { c += H + tail + ',' + I + tail + '{' + css + '}'; }
     c += '.print_group{box-sizing:border-box!important;padding:2mm 6mm 6mm!important}';
     c += G + '.info_a4{display:flex!important;justify-content:space-between;margin-top:4px!important}' + G + '.info_a4>div{width:auto!important;font-size:20px!important}';
-    c += ['', ' thead', ' tbody', ' tr', ' th', ' td'].map(function (x) { return G + 'table.table' + x; }).join(',') + '{display:block!important;box-sizing:border-box!important;width:100%!important}';
+    // Giữ đúng kiểu bảng: Chrome lặp lại phần đầu bảng (có tên list) trên từng tem khi tờ dài hơn một tem.
+    c += G + 'table.table{display:table!important;table-layout:fixed!important;width:100%!important;border-collapse:collapse}' + G + 'table.table thead{display:table-header-group!important}' + G + 'table.table tbody{display:table-row-group!important}';
+    c += G + 'table.table tr{display:table-row!important}' + G + 'table.table th,' + G + 'table.table td{display:table-cell!important;box-sizing:border-box!important;width:100%!important}';
     c += G + '.summary_col_header,' + G + '.summary_col_item{display:flex!important;width:100%!important;box-sizing:border-box;align-items:center!important}';
     both('', 'box-sizing:border-box;min-width:0!important;padding-right:8px!important;overflow-wrap:anywhere');
-    for (var i = 0; i < w.length; i++) both(':nth-child(' + (i + 1) + ')', 'width:' + w[i] + '%!important' + (i === 2 ? ';font-size:18px!important' : i === 3 ? ';padding-right:0!important' : ''));
+    // Cột BigSeller bật tắt được trong cài đặt (tem thật 28/12 không có V Name) → nhận cột theo data-ph do slCols gắn, không theo thứ tự.
+    both('[data-ph="item"]', 'flex:1 1 0!important;width:auto!important');
+    both('[data-ph="name"]', 'flex:0 0 30%!important;width:30%!important');
+    both('[data-ph="shelf"]', 'flex:0 0 13%!important;width:13%!important;font-size:18px!important');
+    both('[data-ph="qty"]', 'flex:0 0 16%!important;width:16%!important;padding-right:0!important');
     c += H + '{font-size:20px!important;line-height:1.3!important}' + G + '.item_info{width:100%!important}';
-    c += G + '.item_info,' + G + '.item_info *,' + I + ':nth-child(2) *{font-size:30px!important;line-height:1.15!important;font-weight:700!important}';
+    c += G + '.item_info,' + G + '.item_info *,' + I + '[data-ph="name"] *{font-size:30px!important;line-height:1.15!important;font-weight:700!important}';
     c += G + '.list_item{break-inside:avoid}' + G + '.list_item td{padding-top:6px!important;padding-bottom:6px!important}';
     c += G + '.summary_quantity_main,' + G + '.summary_quantity_main *{font-size:40px!important;font-weight:700!important;line-height:1.2!important}';
     c += G + '.summary_quantity_main .circle{display:inline-block!important;width:auto!important;height:auto!important;min-width:52px;box-sizing:border-box;padding:0 9px!important;border:3px solid #000!important;border-radius:26px!important;text-align:center}';
     return c;
   })();
+  // Gắn tên cho từng cột của bảng hàng (cột Shelf giữ nguyên theo ý anh 28/12). Thêm dòng tên list nhỏ vào đầu bảng để tem thứ 2 trở đi cũng có tên.
+  function slCols(doc, job) {
+    var g = doc.querySelector('.print_group'), hd = g && g.querySelector('.summary_col_header'), rows = g ? g.querySelectorAll('.summary_col_item') : [], i, k;
+    if (!hd || !rows.length || hd.getAttribute('data-ph-done')) return;
+    for (i = 0; i < hd.children.length; i++) {
+      var c = hd.children[i], t = c.textContent.trim().toLowerCase(), kind = /quantity/.test(c.className) || i === hd.children.length - 1 ? 'qty' : i === 0 ? 'item' : /shelf/.test(t) ? 'shelf' : 'name';
+      c.setAttribute('data-ph', kind);
+      for (k = 0; k < rows.length; k++) if (rows[k].children[i]) rows[k].children[i].setAttribute('data-ph', kind);
+    }
+    hd.setAttribute('data-ph-done', '1');
+    var nm = doc.createElement('div');
+    nm.setAttribute('data-bssg', 'sl-again');
+    nm.style.cssText = 'font:700 22px/1.2 Arial,Helvetica,sans-serif;color:#000;text-align:left;padding:2px 0';
+    nm.textContent = job.name;
+    hd.parentNode.insertBefore(nm, hd);
+    // Số tem «1/2» ở lề dưới (Chrome cũ hoặc in không lề thì không có, không sao).
+    var pg = doc.createElement('style');
+    pg.textContent = '@page{@bottom-right{content:"' + job.name.replace(/[^A-Za-z0-9-]/g, '') + '  " counter(page) "/" counter(pages);font:700 8pt Arial,sans-serif;color:#000}}';
+    doc.head.appendChild(pg);
+  }
   // 3.8: tờ in ra giấy 4x6 inch → mọi cỡ chữ tính theo bề ngang khung (cqw = 1% bề ngang), giấy nào cũng to như nhau.
   // Cỡ chữ lớn nhất để một dòng nằm gọn trong «width» % bề ngang, không quá «max».
   function slFit(doc, text, width, max) {
@@ -1096,6 +1212,7 @@
         }
         if (!/summaryList\.htm/.test(w.location.pathname)) return;
         var no = slStamp(w.document, job), doc = w.document;
+        slCols(doc, job);
         if (no && !logged && doc.querySelector('.print_group .list_item')) {   // đủ số list + bảng hàng rồi mới in
           logged = true;
           job.bad = slSheetBad(doc, job);
@@ -1321,4 +1438,12 @@
   setInterval(tick, 400);
   tick();
   mpInit();
+})();
+
+  }
+
+  start();
+  setTimeout(function () { check(false).catch(function () {}); }, 3000);
+  setInterval(function () { check(false).catch(function () {}); }, B.EVERY_MS);
+  setInterval(function () { if (pending && idle()) location.reload(); }, 15000);
 })();

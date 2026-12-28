@@ -2,7 +2,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
-const SCRIPT = path.join(__dirname, 'mark-printed.user.js');
+const SCRIPT = path.join(__dirname, 'core.js');
 const html = '<html><head><meta charset="utf-8"></head><body><div id=app>Orders</div></body></html>';
 // 1.250 đơn ở tab Shipping: id 1000+i, mã TRK<i>; i chẵn đã in. Thêm 1 mã đã giao (DELIV1) chỉ thấy khi tìm mọi tab.
 const N = 1250;

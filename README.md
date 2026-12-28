@@ -18,7 +18,9 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 
 ## For developers
 
-- `mark-printed.user.js` on `main` is the release. **A push to `main` goes to all computers** in about 5 to 10 minutes.
-- For each release, raise `// @version` and `var VERSION` together. Never lower them. To roll back, release the old code with a higher number.
-- Before a push, run `node test.js` and `node test_summary_list.js` (Playwright and Chromium). Both must say `PASS ALL`.
+- `core.js` holds all the features. Edit this file. `mark-printed.user.js` is the file people install: a small loader with a copy of `core.js` inside. It is built, do not edit it by hand.
+- Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
+- If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
+- For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
+- Before a push, run `node test.js`, `node test_summary_list.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

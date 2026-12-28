@@ -1,7 +1,7 @@
 // 3.3: Summary list – dán PICKUP G–AB + PACKER C–H → mở tờ in đúng đơn, có tên list + picker; không gửi lệnh đổi trạng thái đơn.
 const { chromium } = require('playwright');
 const fs = require('fs'), path = require('path');
-const SCRIPT = path.join(__dirname, 'mark-printed.user.js');
+const SCRIPT = path.join(__dirname, 'core.js');
 const ORDER = '<html><head><meta charset="utf-8"></head><body><div id=app>Orders</div></body></html>';
 const PRINT = `<html><head><meta charset="utf-8"></head><body><div id=app></div><script>
  const k=new URLSearchParams(location.search).get('storeKey'); const v=localStorage.getItem(k)||sessionStorage.getItem(k)||'';
@@ -153,6 +153,13 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
     check('tab bị hãm: bấm 1 lần, tự in 1 lần', (await w6.evaluate(() => window.__printed)) === 1, (Date.now() - t6) + ' ms');
     check('đang mở tờ: khoá nút, giữ nguyên list', [...seen].some(x => x === 'Opening SL-0101-2…|SL-0101-2'), [...seen].join(' ; '));
     check('ra tờ rồi mới sang list kế', (await p6.inputValue('[data-sl="list"]')) === 'SL-0101-10'); await p6.close(); }
+  // 4.3: bảng hàng đúng khung BigSeller, có và không có cột V Name; tên list lặp lại ở đầu bảng
+  for (const cols of [['Item', 'V Name', 'Shelf', 'Qty'], ['Item', 'Shelf', 'Qty']]) {
+    const pt = await ctx.newPage(); await pt.goto('about:blank'); const cell = (c, v) => '<div class="' + (c === 'Qty' ? 'col_4 quantity summary_quantity' : '') + '" style="width:117px">' + v + '</div>';
+    await pt.setContent('<div class="print_group" style="width:210mm"><div class="print_head"></div><table class="table"><thead><tr><th><div class="flex summary_col_header">' + cols.map(c => cell(c, c)).join('') + '</div></th></tr></thead><tbody><tr class="list_item"><td><div class="flex summary_col_item">' + cols.map(c => cell(c, c === 'Shelf' ? 'Error area' : c === 'Qty' ? '<span class="summary_quantity_main">104</span>' : '<div class="item_info">Moss Pole</div>')).join('') + '</div></td></tr></tbody></table></div>');
+    const src = fs.readFileSync(SCRIPT, 'utf8'), body = src.slice(src.indexOf('  SL.SHEET_CSS ='), src.indexOf('  // Tờ BigSeller vẽ ra'));
+    const o = await pt.evaluate(([b, n]) => { new Function('SL', 'escapeHtml', b + ';const j={name:"SL-1-2",picker:"",packer:"",found:1,total:1,last:"X12345678",notes:[]};slStamp(document,j);slCols(document,j);slCols(document,j);')({ NAME_W: 64, SIDE_W: 30, NAME_MAX: 20 }, x => String(x)); const R = s => [...document.querySelectorAll(s + '>div')].map(e => Math.round(e.getBoundingClientRect().x)); return { h: R('.summary_col_header'), i: R('.summary_col_item'), again: document.querySelectorAll('[data-bssg="sl-again"]').length, w: [...document.querySelectorAll('.summary_col_item>div')].map(e => Math.round(e.offsetWidth)), over: document.querySelector('table').offsetWidth - document.querySelector('.print_group').clientWidth }; }, [body, 0]);
+    check('cột ' + cols.length + ': đầu bảng thẳng hàng, Item rộng nhất, còn Shelf', o.h.join() === o.i.join() && o.w.length === cols.length && o.w[0] === Math.max(...o.w) && o.w.every(x => x > 60) && o.again === 1 && o.over <= 0, JSON.stringify(o)); await pt.close(); }
   // 4.2: gõ số ưu tiên hôm nay, gõ late có gợi ý
   { const p8 = await ctx.newPage(); gsMode = ''; const D = k => { const d = new Date(Date.now() + k * 864e5); return String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); };
     const T0 = D(0), Y = D(-1), M = D(1), add = ['SL-' + Y + '-79', 'SL-' + M + '-79', 'SL-' + T0 + '-79', 'SL-LATE-' + T0 + '-02', 'SL-LATE-' + T0 + '-01', 'SL-LATE-' + T0 + '-10', 'SL-LATE-' + Y + '-01', 'SL-' + Y + '-90', 'SL-' + T0 + '-1']; add.forEach((n, i) => { SRV[n] = tr(20 + i); });
