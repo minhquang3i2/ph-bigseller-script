@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.2
+// @version      5.3
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.2';
+  window.__phmpLoader = '5.3';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.2' };
+  var bundled = { v: '5.3' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.2
+// @version      5.3
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.2';
+  var VERSION = '5.3';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -323,6 +323,7 @@
     if (Date.now() - lastInput <= 180000) return false;
     // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
     if (mpBusy || slBusy || slWait || slPlan || mpFound) return false;
+    if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
     if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
     var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
     for (var i = 0; i < md.length; i++) if (md[i].getClientRects().length) return false;
@@ -1544,6 +1545,324 @@
     slFill();
   }
 
+  // ===== 5.3: PRINT STICKER: quét mã trên tờ summary list (hoặc gõ tên list) là in cả tập tem =====
+  //   Dùng plugin in của BigSeller (ws://localhost:21319), cùng lệnh với trang Scan to Print. Thử thật 28/12 bằng đơn thủ công:
+  //   · tem ra đúng thứ tự gửi đi; · plugin chỉ nhận MỘT list một lúc, list gửi thêm bị từ chối (không in nhầm máy) → ở đây xếp hàng chờ;
+  //   · máy in đang chọn là chung cho cả plugin → chọn lại máy in ngay trước mỗi list.
+  //   Không tự gửi lại khi không chắc đã in tới đâu: đọc lại cờ «đã in» rồi để người dùng quyết định.
+  var PS = {
+    WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
+    PRINTER_KEY: 'bssg_ps_printer', TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3',
+    OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
+    BUSY_EVERY_MS: 3000, BUSY_MAX_MS: 1200000, TITLE_WAIT_MS: 1500
+  };
+  window.__bssgPS = PS;
+  var psBox = null, psBtn = null, psJobs = [], psRunning = false, psSeq = 0;
+
+  function psQ(k) { return psBox.querySelector('[data-ps="' + k + '"]'); }
+  function psGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+  function psPut(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+
+  // ----- nói chuyện với plugin -----
+  function psWs() {
+    return new Promise(function (ok, no) {
+      var bad = function () { no(new Error('The BigSeller print plugin is not running on this computer. Open it, then scan again.')); }, w, tm;
+      try { w = new WebSocket(PS.WS); } catch (e) { bad(); return; }
+      tm = setTimeout(function () { bad(); try { w.close(); } catch (e) {} }, PS.OPEN_MS);
+      w.onopen = function () { clearTimeout(tm); ok(w); };
+      w.onerror = function () { clearTimeout(tm); bad(); };
+    });
+  }
+  // Gửi một lệnh, chờ câu trả lời của đúng lệnh đó.
+  function psCall(w, method, params, reply) {
+    return new Promise(function (ok, no) {
+      var tm = setTimeout(function () { end(); no(new Error('The print plugin does not answer (' + method + '). Restart it, then scan again.')); }, PS.REPLY_MS);
+      function end() { clearTimeout(tm); w.removeEventListener('message', on); w.removeEventListener('close', shut); }
+      function shut() { end(); no(new Error('The print plugin was closed. Open it, then scan again.')); }
+      function on(e) { var m; try { m = JSON.parse(e.data); } catch (x) { return; } if (m && reply.indexOf(m.method) >= 0) { end(); ok(m); } }
+      w.addEventListener('message', on); w.addEventListener('close', shut);
+      w.send(JSON.stringify({ method: method, params: params }));
+    });
+  }
+  function psPrinters() {
+    return psWs().then(function (w) {
+      return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']).then(function (m) { w.close(); return Array.isArray(m.data) ? m.data : []; }, function (e) { w.close(); throw e; });
+    });
+  }
+  function psVerOk(v) {
+    var a = String(v || '').split('.'), b = PS.MIN_VER.split('.');
+    for (var i = 0; i < b.length; i++) { var d = (Number(a[i]) || 0) - Number(b[i]); if (d) return d > 0; }
+    return true;
+  }
+  function psBusyMsg(m) { return /under printing/i.test(String(m.message || '')); }
+  // Gửi đúng MỘT lần. Trả { sent, ok, err }. e.busy = plugin đang in list khác (chưa in gì) → được phép gửi lại.
+  function psSend(w, list, onProg) {
+    return new Promise(function (ok, no) {
+      var tm, last = { ok: 0, err: 0 };
+      function end() { clearTimeout(tm); w.removeEventListener('message', on); w.removeEventListener('close', shut); }
+      function lost(t) { end(); var e = new Error(t); e.unsure = true; no(e); }
+      function shut() { lost('The print plugin was closed while printing.'); }
+      function beat() { clearTimeout(tm); tm = setTimeout(function () { lost('The print plugin stopped answering while printing.'); }, PS.QUIET_MS); }
+      function on(ev) {
+        var m; try { m = JSON.parse(ev.data); } catch (x) { return; }
+        if (!m) return;
+        if (m.method !== 'printProcess' && m.code && m.code !== 'SUCCESS' && /print/i.test(m.method || '')) {
+          end(); var e = new Error(m.message || 'The print plugin refused this list.'); if (psBusyMsg(m)) e.busy = true; else e.unsure = true; no(e); return;
+        }
+        beat();
+        if (m.method !== 'printProcess' || !m.data) return;
+        last = { ok: Number(m.data.printSuccess) || 0, err: Number(m.data.printError) || 0 };
+        onProg(last);
+        if (last.ok + last.err >= list.length) { end(); ok(last); }
+      }
+      w.addEventListener('message', on); w.addEventListener('close', shut); beat();
+      w.send(JSON.stringify({ method: 'scanPrint', params: [{ orderList: list }] }));
+    });
+  }
+
+  // ----- tìm list -----
+  function psAsk(text, opts) { var e = new Error(text); e.ask = opts || []; return e; }
+  function psNameOf(sl, tracks) {      // số SL… của BigSeller → tên list của kho: nhật ký máy này, không có thì dò mã vận đơn trong file Pickup
+    var log = slLog(), i, k, hit = {}, best = '';
+    for (i = log.length - 1; i >= 0; i--) if (log[i].bs === sl) return log[i].list;
+    var has = {}; tracks.forEach(function (t) { if (t) has[String(t).toUpperCase()] = 1; });
+    for (k in slData.lists) if (Object.prototype.hasOwnProperty.call(slData.lists, k)) slData.lists[k].forEach(function (t) { if (has[String(t).toUpperCase()]) hit[k] = (hit[k] || 0) + 1; });
+    for (k in hit) if (hit[k] * 2 > tracks.length && (!best || hit[k] > hit[best])) best = k;
+    return best;
+  }
+  function psFresh() { return slStale() ? slLoad() : Promise.resolve(); }
+  function psPick(job) {               // chữ gõ tay → một tên list, không chắc thì hỏi
+    var q = job.text, ask = slAsk(q), names = Object.keys(slData.lists), full = names.filter(function (n) { return n.toUpperCase() === q; });
+    if (full.length) return full[0];
+    if (!names.length) throw new Error('No lists here yet. Open Summary list and read the Pickup file, or scan the barcode.');
+    names = slOrder(ask && !ask.no ? [] : names.filter(function (n) { return slHit(n, q, ask) && (!ask || ask.late || !/LATE/.test(n)); }), false);
+    if (!names.length) throw new Error('List not found: ' + q);
+    var now = names.filter(function (n) { return slDay(n) === 0; });
+    if (now.length === 1 && !(ask && ask.day)) return now[0];
+    if (names.length === 1 && (slDay(names[0]) === 0 || (ask && ask.day))) return names[0];
+    throw psAsk(now.length || names.length > 1 ? 'Which list?' : 'This list is not for today. Print it?', names.slice(0, 6).map(function (n) { return ['Print ' + n, { text: n.toUpperCase() }]; }));
+  }
+  // Trả { name, sl, ids theo thứ tự in, rows }
+  function psFind(job) {
+    if (/^SL\d{8,}$/.test(job.text)) {
+      return mpPostRetry(PS.SL_URL, 'packingListNo=' + encodeURIComponent(job.text), true).then(function (j) {
+        var a = (j && j.data) || []; if (!Array.isArray(a)) a = a.rows || a.list || a.orderList || [];
+        if (!a.length) throw new Error('BigSeller cannot find ' + job.text + '. Scan again.');
+        return { sl: job.text, name: '', rows: a, ids: a.map(function (x) { return x.id; }) };
+      });
+    }
+    return psFresh().then(function () {
+      var name = psPick(job); job.name = name; psDraw();
+      return (slConn() && slData.file ? slRead({ list: name }) : Promise.resolve(null)).then(function (j) {
+        if (j && j.file !== slData.file) throw new Error('The Pickup file was changed. Open Summary list, press Refresh, then try again.');
+        var tr = j && j.orders ? j.orders.map(function (o) { return o[0]; }) : slData.lists[name].slice();
+        if (!tr.length) throw new Error(name + ' has no orders in the Pickup file.');
+        return mpLookupNow(tr).then(function (res) {
+          var use = [], miss = [];
+          tr.forEach(function (t) { var ids = res.all[String(t).toUpperCase()] || res.all[t] || []; if (ids.length) use.push({ t: t, rows: ids.map(function (i) { return res.rows[i]; }), ids: ids }); else miss.push(t); });
+          use = stSort(use).use;      // gõ tên list: luôn xếp theo sản phẩm. Quét mã: giữ đúng thứ tự của tờ (bảng số sticker nằm trên tờ)
+          var seen = {}, ids = [], rows = [];
+          use.forEach(function (u) { u.ids.forEach(function (x, i) { if (!seen[x]) { seen[x] = 1; ids.push(x); rows.push(u.rows[i]); } }); });
+          if (!ids.length) throw new Error('BigSeller has no orders of ' + name + '.');
+          var log = slLog(), sl = ''; for (var i = log.length - 1; i >= 0 && !sl; i--) if (log[i].list === name) sl = log[i].bs;
+          return { sl: sl, name: name, rows: rows, ids: ids, miss: miss };
+        });
+      });
+    });
+  }
+  // mpLookup dừng khi mpStop = true (nút Stop của Mark printed) → chờ phần đó xong rồi mới tìm.
+  function mpLookupNow(list) {
+    if (mpBusy) return mpSleep(1000).then(function () { return mpLookupNow(list); });
+    mpStop = false; return mpLookup(list, null, 'all');
+  }
+  function psCheck(ids) {
+    return mpPostRetry(PS.CHECK_URL, 'orderIdList=' + encodeURIComponent(ids.join(',')) + '&pluginVersion=' + PS.MIN_VER, true).then(function (j) {
+      var a = (j && j.data && j.data.allList) || [], by = {};
+      a.forEach(function (x) { by[x.orderId] = x; });
+      return ids.map(function (i) { return by[i]; }).filter(Boolean);      // luôn theo thứ tự của mình
+    });
+  }
+
+  // ----- một list -----
+  function psRun(job) {
+    var f, all, good, skip = [], printer = job.printer;
+    psSet(job, 'Checking…');
+    return psFind(job).then(function (x) { f = x; return psCheck(f.ids); }).then(function (a) {
+      all = a;
+      var gone = {}, other = {}, nOther = 0, lost = f.ids.length - all.length + (f.miss || []).length;
+      f.rows.forEach(function (r) { if (/cancel|void/i.test(slState(r))) gone[r.id] = 1; });
+      if (!f.name) f.name = psNameOf(f.sl, all.map(function (x) { return x.trackingNo; }));
+      job.name = f.name || f.sl; job.total = all.length;
+      good = all.filter(function (x) {
+        if (x.supportPrint) return true;
+        skip.push(x.trackingNo || x.platformOrderId || x.orderId);
+        if (!gone[x.orderId]) { nOther++; var why = String(x.reason || 'cannot print'); other[why] = (other[why] || 0) + 1; }
+        return false;
+      });
+      if (!good.length) throw new Error('No sticker can print in ' + job.name + '. ' + (Object.keys(other).join('; ') || 'All orders are canceled.'));
+      var done = good.filter(function (x) { return x.printed; }).length, left = good.length - done, o = job.opt || {};
+      if ((nOther || lost) && !o.some) {
+        throw psAsk((nOther ? nOther + ' orders cannot print: ' + Object.keys(other).join('; ') + '. ' : '') + (lost ? lost + ' orders are not in BigSeller. ' : ''), [['Print the other ' + good.length, { some: true }]]);
+      }
+      if (done && !o.again && !o.rest) {
+        throw psAsk(done === good.length ? 'ALREADY PRINTED: all ' + done + ' stickers.' : 'ALREADY PRINTED: ' + done + ' of ' + good.length + ' stickers.',
+          (left ? [['Print only the ' + left + ' not printed', { rest: true, some: true }]] : []).concat([['Print all ' + good.length + ' again', { again: true, some: true }]]));
+      }
+      if (o.rest) good = good.filter(function (x) { return !x.printed; });
+      if (!good.length) throw new Error('Everything in ' + job.name + ' is printed now.');
+      job.count = good.length; job.skip = skip.length;
+      return mpPostRetry(PS.PUID_URL, {}, false);
+    }).then(function (j) {
+      var d = (j && j.data) || {}, t0 = Date.now();
+      if (!d.encryptId || !d.uid) throw new Error('BigSeller did not give the print key. Reload this page and scan again.');
+      function go() {
+        return psWs().then(function (w) {
+          w.send(JSON.stringify({ method: 'setPuid', params: [d.encryptId, d.uid] }));
+          return psCall(w, 'getVersion', null, ['getVersion', 'getVersionResponse']).then(function (v) {
+            if (!psVerOk(v.data)) throw new Error('The print plugin is too old (' + v.data + '). Update it, then scan again.');
+            return psCall(w, 'changePrinter', [printer], ['changePrinterResponse', 'changePrinter']);
+          }).then(function (m) {
+            if (m.code && m.code !== 'SUCCESS') { var e = new Error(psBusyMsg(m) ? 'busy' : 'Cannot use printer ' + printer + '. ' + (m.message || '')); e.busy = psBusyMsg(m); throw e; }
+            psSet(job, 'Printing 0 of ' + good.length);
+            return psSend(w, good, function (p) { psSet(job, 'Printing ' + p.ok + ' of ' + good.length); });
+          }).then(function (r) { w.close(); return r; }, function (e) { try { w.close(); } catch (x) {} throw e; });
+        }).catch(function (e) {
+          if (!e.busy) throw e;
+          if (Date.now() - t0 > PS.BUSY_MAX_MS) throw new Error('The printer computer is still busy. Nothing printed for this list. Scan again.');
+          psSet(job, 'Waiting for another list…');
+          return mpSleep(PS.BUSY_EVERY_MS).then(go);
+        });
+      }
+      return go();
+    }).then(function (r) {
+      if (r.err) { var e = new Error(r.err + ' of ' + good.length + ' stickers did not print.'); e.unsure = true; throw e; }
+      // Đủ tem thì đánh dấu đã in, giống trang của BigSeller.
+      return mpPostRetry(MP.MARK_URL, 'orderIds=' + encodeURIComponent(good.map(function (x) { return x.orderId; }).join(',')) + '&markCode=9&markType=auto', true)
+        .then(function () { return ''; }, function () { return ' BigSeller did not save the printed mark.'; });
+    }).then(function (warn) {
+      var tx = good.length + ' stickers sent to the printer.' + (skip.length ? ' ' + skip.length + ' orders left out (canceled).' : '') + warn;
+      if (!psTitleOn()) { psSet(job, tx, warn ? 'warn' : 'ok'); return; }
+      psSet(job, 'Printing the title sticker…');
+      return mpSleep(PS.TITLE_WAIT_MS).then(function () { psTitle(job, f, good); psSet(job, tx, warn ? 'warn' : 'ok'); });
+    }).catch(function (e) {
+      if (!e.unsure) throw e;
+      // Không chắc đã in tới đâu → hỏi BigSeller xem đơn nào đã có dấu «đã in», không tự in lại.
+      return psCheck(good.map(function (x) { return x.orderId; })).then(function (a) { return a.filter(function (x) { return !x.printed; }).length; }, function () { return -1; }).then(function (n) {
+        throw psAsk(e.message + ' Count the stickers and check the printer.' + (n >= 0 ? ' BigSeller says ' + (good.length - n) + ' of ' + good.length + ' are printed.' : ''),
+          (n > 0 && n < good.length ? [['Print only the ' + n + ' not printed', { rest: true, some: true }]] : []).concat([['Print all ' + good.length + ' again', { again: true, some: true }]]));
+      });
+    });
+  }
+
+  // ----- hàng chờ -----
+  function psSet(job, tx, st) { job.msg = tx; if (st) job.state = st; psDraw(); }
+  function psAdd(text, opt, printer) {
+    text = String(text || '').trim().toUpperCase(); if (!text) return;
+    printer = printer || psQ('printer').value;
+    if (!printer) { psMsg('Choose the printer first.'); return; }
+    if (psJobs.some(function (j) { return (j.text === text || j.name === text) && (j.state === 'wait' || j.state === 'run'); })) { psMsg(text + ' is already in line.'); return; }
+    psJobs = psJobs.filter(function (j) { return !(j.text === text || j.name === text) || j.state === 'ok'; });      // quét lại thì bỏ thẻ lỗi cũ
+    psMsg('');
+    psJobs.unshift({ id: ++psSeq, text: text, printer: printer, opt: opt || null, state: 'wait', msg: 'In line', name: '' });
+    psJobs = psJobs.filter(function (j, i) { return i < 20 || j.state === 'wait' || j.state === 'run'; });
+    psDraw(); psNext();
+  }
+  function psNext() {
+    if (psRunning) return;
+    var job = null; psJobs.forEach(function (j) { if (j.state === 'wait') job = j; });      // thẻ cũ nhất đang chờ
+    if (!job) return;
+    psRunning = true; job.state = 'run';
+    Promise.resolve().then(function () { return psRun(job); }).catch(function (e) {
+      job.ask = e.ask || null; psSet(job, e.message, 'stop');
+    }).then(function () { psRunning = false; psDraw(); psNext(); });
+  }
+  function psMsg(t) { psQ('msg').textContent = t; }
+  function psDraw() {
+    var box = psQ('jobs'), C = { wait: ['#64748b', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#16a34a', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
+    box.innerHTML = '';
+    psJobs.forEach(function (j) {
+      var c = C[j.state], d = mpEl('div', 'border-left:6px solid ' + c[0] + ';background:' + c[1] + ';padding:7px 9px;margin-top:6px;border-radius:4px',
+        '<b style="font-size:17px">' + (j.state === 'ok' ? '✓ ' : j.state === 'stop' ? 'STOP ' : '') + escapeHtml(j.name || j.text) + '</b><div style="font-size:14px;color:' + c[0] + ';font-weight:600">' + escapeHtml(j.msg) + '</div><div style="font-size:11px;color:#555">' + escapeHtml(j.printer) + '</div>');
+      d.setAttribute('data-ps-state', j.state);
+      if (j.state === 'stop' && j.ask) j.ask.forEach(function (a) {
+        var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:#dc2626;border-color:#dc2626';
+        b.addEventListener('click', function () { var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k]; psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psQ('in').focus(); });
+        d.appendChild(b);
+      });
+      box.appendChild(d);
+    });
+  }
+
+  // ----- sticker tiêu đề, in sau cùng để nằm trên mặt tập tem -----
+  function psTitleOn() { return psQ('title').checked; }
+  // Code 128, bộ B. Mỗi số = độ rộng 6 vạch.
+  var C128 = '212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114122411142112142211241211221114413111241112134111111242121142121241114212124112124211411212421112421211212141214121412121111143111341131141114113114311411113411311113141114131311141411131211412211214211232';
+  function psBars(text, h) {
+    var v = [104], sum = 104, i, k, x = 0, r = '';
+    for (i = 0; i < text.length; i++) { var n = text.charCodeAt(i) - 32; v.push(n); sum += n * (i + 1); }
+    v.push(sum % 103);
+    var s = v.map(function (n) { return C128.substr(n * 6, 6); }).join('') + '2331112';
+    for (k = 0; k < s.length; k++) { if (k % 2 === 0) r += '<rect x="' + x + '" y="0" width="' + s[k] + '" height="' + h + '"/>'; x += Number(s[k]); }
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + x + ' ' + h + '" preserveAspectRatio="none" shape-rendering="crispEdges" style="width:100%;height:20mm;display:block">' + r + '</svg>';
+  }
+  function psTitleHtml(job, f, good) {
+    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), n = new Date(), blank = '______________';
+    function two(x) { return (x < 10 ? '0' : '') + x; }
+    var at = n.getFullYear() + '-' + two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes());
+    function big(t, max) { return '<div style="font-size:' + Math.min(max, 88 / (t.length * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.05;white-space:nowrap">' + escapeHtml(t) + '</div>'; }
+    function row(k, v) { return '<div style="font-size:4mm;margin-top:2.5mm">' + k + '</div><div style="font-size:' + Math.min(9, 88 / (Math.max(1, v.length) * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden">' + escapeHtml(v) + '</div>'; }
+    return '<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(name) + '</title><style>@page{size:4in 6in;margin:0}html,body{margin:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}</style></head><body>' +
+      '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 34) : big(name, 30)) +
+      '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + good.length + ' stickers' + (job.opt && job.opt.rest ? ' (rest)' : job.opt && job.opt.again ? ' (reprint)' : '') + '</div>' +
+      row('Picker', who.picker || blank) + row('Packer', who.packer || blank) + row('Printed', at) +
+      '<div style="margin:4mm 4mm 0">' + psBars(code, 40) + '</div><div style="text-align:center;font-size:4.5mm">' + escapeHtml(code) + '</div></div></body></html>';
+  }
+  // Chrome in tờ này, không phải plugin (plugin chỉ in được tem đơn hàng). Chrome mở bằng --kiosk-printing thì ra thẳng máy in mặc định, không hỏi.
+  function psTitle(job, f, good) {
+    var old = document.getElementById('bssg-ps-title'); if (old) old.remove();
+    var fr = mpEl('iframe', 'position:fixed;left:-9999px;top:0;width:4in;height:6in;border:0'); fr.id = 'bssg-ps-title';
+    document.body.appendChild(fr);
+    fr.contentDocument.open(); fr.contentDocument.write(psTitleHtml(job, f, good)); fr.contentDocument.close();
+    fr.contentWindow.focus(); fr.contentWindow.print();
+  }
+
+  function psLoadPrinters() {
+    var sel = psQ('printer'), keep = sel.value || psGet(PS.PRINTER_KEY);
+    return psPrinters().then(function (a) {
+      sel.innerHTML = '';
+      if (!keep || a.indexOf(keep) < 0) { sel.appendChild(mpEl('option', '', 'Choose printer')); sel.firstChild.value = ''; if (keep) psMsg('Printer not found: ' + keep + '. Choose the printer.'); }
+      a.forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
+      if (a.indexOf(keep) >= 0) sel.value = keep;
+    }).catch(function (e) { psMsg(e.message); });
+  }
+  function psBuild() {
+    if (psBox) return;
+    psBtn = mpEl('div', 'position:fixed;left:300px;bottom:14px;z-index:2147483600;background:#6d28d9;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#127991; Print sticker');
+    psBtn.setAttribute('data-bssg', 'ps-btn');
+    psBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:440px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #6d28d9;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
+    psBox.setAttribute('data-bssg', 'ps-box');
+    var inp = 'width:100%;box-sizing:border-box;font-family:inherit;margin-top:2px;';
+    psBox.innerHTML = '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Print sticker <span style="float:right;cursor:pointer;font-size:18px" data-ps="close">&times;</span></div>' +
+      '<label style="display:block;font-weight:700">Scan the summary list, or type the list number + Enter<input data-ps="in" autocomplete="off" placeholder="Scan here" style="' + inp + 'font-size:24px;font-weight:700;padding:10px;border:3px solid #6d28d9;border-radius:6px"></label>' +
+      '<label style="display:block;margin-top:6px">Printer<select data-ps="printer" style="' + inp + 'font-size:15px;padding:6px"></select></label>' +
+      '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label>' +
+      '<div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:15px;margin-top:6px"></div><div data-ps="jobs"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
+    document.body.appendChild(psBtn); document.body.appendChild(psBox);
+    psQ('title').checked = psGet(PS.TITLE_KEY) === 'on';
+    psQ('title').addEventListener('change', function () { psPut(PS.TITLE_KEY, this.checked ? 'on' : 'off'); psQ('in').focus(); });
+    psQ('printer').addEventListener('change', function () { if (this.value) { psPut(PS.PRINTER_KEY, this.value); psMsg(''); } psQ('in').focus(); });
+    psQ('in').addEventListener('keydown', function (ev) { if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; psAdd(t); });
+    function shut() { psBox.style.display = 'none'; }
+    psQ('close').addEventListener('click', shut); mpBtn.addEventListener('click', shut); if (slBtn) slBtn.addEventListener('click', shut);
+    psBtn.addEventListener('click', function () {
+      var open = psBox.style.display === 'none'; psBox.style.display = open ? 'block' : 'none';
+      if (!open) return;
+      mpBox.style.display = 'none'; if (slBox) slBox.style.display = 'none';
+      psLoadPrinters(); if (slStale() && !slBusy) slLoad(); psQ('in').focus();
+    });
+    window.addEventListener('beforeunload', function (ev) { if (psRunning) { ev.preventDefault(); ev.returnValue = ''; } });
+  }
+
   // ===== 5.0: CHIA LIST + GIAO LIST NGAY TRÊN BIGSELLER (bản thử, mặc định ẨN) =====
   //   Bật trên MỘT máy: mở …/web/order/index.htm#phlists=A (A = chữ của máy đó, mỗi máy một chữ). Tắt: #phlists=off.
   //   Nơi giữ dữ liệu là BigSeller: tên list, packer, picker nằm trong «ghi chú xuất hàng» của từng đơn (remarkType 2) → xuất file ra được,
@@ -1796,7 +2115,7 @@
     if (ltBox) { ltBox.remove(); ltBtn.remove(); ltBox = ltBtn = null; }
     if (!/^[A-Z]$/.test(ltPc)) return;
     try { ltTracks = (sessionStorage.getItem(LT.TRACK_KEY) || '').split('\n').filter(Boolean); } catch (e) {}
-    ltBtn = mpEl('div', 'position:fixed;left:300px;bottom:14px;z-index:2147483600;background:#7c2d12;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Lists (test)');
+    ltBtn = mpEl('div', 'position:fixed;left:432px;bottom:14px;z-index:2147483600;background:#7c2d12;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Lists (test)');
     ltBtn.setAttribute('data-bssg', 'lt-btn');
     ltBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:480px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #7c2d12;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
     ltBox.setAttribute('data-bssg', 'lt-box');
@@ -1817,7 +2136,7 @@
     btn('b3', 'read', 'Refresh', function () { ltRun(ltReload); });
     btn('b3', 'csv', 'Save log', ltCsv);
     ltQ('close').addEventListener('click', function () { ltBox.style.display = 'none'; });
-    ltBtn.addEventListener('click', function () { var o = ltBox.style.display === 'none'; ltBox.style.display = o ? 'block' : 'none'; if (o) { mpBox.style.display = 'none'; if (slBox) slBox.style.display = 'none'; ltDraw(); } });
+    ltBtn.addEventListener('click', function () { var o = ltBox.style.display === 'none'; ltBox.style.display = o ? 'block' : 'none'; if (o) { mpBox.style.display = 'none'; if (slBox) slBox.style.display = 'none'; if (psBox) psBox.style.display = 'none'; ltDraw(); } });
     document.body.appendChild(ltBtn); document.body.appendChild(ltBox); ltDraw();
   }
 
@@ -1829,6 +2148,7 @@
     upLink(mpBox);
     try { slBuild(); upLink(slBox); slFromLink(); window.addEventListener('hashchange', slFromLink); } catch (e) { console.error('[Sort Guard] Summary list', e); }
     try { stFlag(); slStickBtn(); window.addEventListener('hashchange', function () { stFlag(); slStickBtn(); }); } catch (e) { console.error('[Sort Guard] Stickers', e); }
+    try { psBuild(); upLink(psBox); } catch (e) { console.error('[Sort Guard] Print sticker', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
   }
 

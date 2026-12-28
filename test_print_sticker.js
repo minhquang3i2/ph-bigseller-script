@@ -1,0 +1,102 @@
+// 5.3: Print sticker. Plugin in và BigSeller đều là giả, không in thật.
+const { chromium } = require('playwright');
+const fs = require('fs'), path = require('path');
+const SRC = fs.readFileSync(path.join(__dirname, 'core.js'), 'utf8');
+const two = x => String(x).padStart(2, '0'), D = new Date(), day = d => { const x = new Date(D.getFullYear(), D.getMonth(), D.getDate() + d); return two(x.getMonth() + 1) + two(x.getDate()); };
+const T = day(0), Y = day(-1);
+const db = {}, tr = i => 'JT' + (1000000000 + i);
+for (let i = 0; i < 40; i++) db[1000 + i] = { id: 1000 + i, trackingNo: tr(i), platformOrderId: 'OD' + i, state: 'processing', orderItemList: [{ varSku: i % 2 ? 'B' : 'A', inventorySku: i % 2 ? 'B' : 'A', inventorySkuTitle: 'x', quantity: 1 }] };
+const range = (a, b) => Array.from({ length: b - a }, (_, i) => 1000 + a + i);
+const SLS = { SL2612280001: range(0, 5).reverse(), SL2612280002: range(5, 10), SL2612280003: range(10, 15) };
+const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] = t; c[21] = l; return c.join('\t'); };
+(async () => {
+  const b = await chromium.launch(), ctx = await b.newContext(); let fail = 0, errs = 0;
+  const check = (n, ok, x) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  — ' + x : '')); if (!ok) fail++; };
+  const jobs = [], marks = [], bad = [], P = { on: true, busy: false, printer: 'P1', failAt: 0, dropAt: 0, ver: '1.2.6.3', other: 0 };
+  await ctx.route('**/*', r => {
+    const u = r.request().url(), q = new URLSearchParams(r.request().postData() || ''), J = o => r.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
+    if (/getPuidNew/.test(u)) return J({ code: 0, data: { encryptId: 'e', uid: 1 } });
+    if (/orderByPackingListNo/.test(u)) return J({ code: 0, data: (SLS[q.get('packingListNo')] || []).map(i => db[i]) });
+    if (/beforeCheck/.test(u)) return J({ code: 0, data: { allList: q.get('orderIdList').split(',').map(Number).sort().map(i => ({ orderId: i, trackingNo: db[i].trackingNo, supportPrint: db[i].state === 'processing' && !db[i].why, reason: db[i].why || '', printed: printed.has(i) })) } });
+    if (/confirmLabelPrint/.test(u)) { marks.push(q.get('markCode') + ':' + q.get('orderIds')); return J({ code: 0 }); }
+    if (/pageList/.test(u)) { const w = JSON.parse(r.request().postData()).searchContent.split(','), rows = Object.values(db).filter(x => w.includes(x.trackingNo)); return J({ code: 0, data: { page: { totalSize: rows.length, rows } } }); }
+    if (/\/api\//.test(u)) { bad.push(u); return J({ code: 0 }); }
+    return r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>Orders</body></html>' });
+  });
+  await ctx.routeWebSocket('ws://localhost:21319', ws => {
+    if (!P.on) { ws.close(); return; }
+    const S = o => ws.send(JSON.stringify(o));
+    ws.onMessage(m => {
+      m = JSON.parse(m);
+      if (m.method === 'getPrinter') S({ method: 'getPrinterResponse', code: 'SUCCESS', data: ['P1', 'P2', 'P3'], message: P.printer });
+      if (m.method === 'getVersion') S({ method: 'getVersion', code: 'SUCCESS', data: P.ver });
+      if (m.method === 'changePrinter') { P.printer = m.params[0]; S({ method: 'changePrinterResponse', code: 'SUCCESS' }); }
+      if (m.method !== 'scanPrint') return;
+      if (P.busy || P.other > 0) { P.other--; S({ method: 'print', code: 'FAIL', message: 'The current client is under printing, please wait until printing is complete!' }); return; }
+      const l = m.params[0].orderList, job = { printer: P.printer, ids: l.map(x => x.orderId) }; jobs.push(job); P.busy = true; let ok = 0, err = 0;
+      S({ method: 'scanPrint', code: 'SUCCESS' });
+      const t = setInterval(() => {
+        if (P.dropAt && ok + 1 === P.dropAt) { clearInterval(t); P.busy = false; P.dropAt = 0; ws.close(); return; }
+        if (P.failAt && ok + 1 === P.failAt) { err++; P.failAt = 0; } else { printed.add(l[ok + err].orderId); ok++; }
+        const end = ok + err === l.length; if (end) { clearInterval(t); P.busy = false; }
+        S({ method: 'printProcess', code: 'SUCCESS', data: { printing: !end, printSuccess: ok, printError: err, printCount: l.length } });
+      }, 15);
+    });
+  });
+  const p = await ctx.newPage(); p.on('pageerror', e => { errs++; console.log('ERR', e.message); });
+  await p.addInitScript({ content: SRC }); await p.addInitScript(() => { Object.assign(window.__bssgPS, { BUSY_EVERY_MS: 40, TITLE_WAIT_MS: 5 }); window.__bssgMP.LOOKUP_PAUSE_MS = 5; });
+  await p.goto('https://www.bigseller.com/web/order/index.htm'); await p.waitForTimeout(300);
+  await p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('[data-sl="txt"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); },
+    [...range(0, 5).map(i => row(tr(i - 1000), `SL-${T}-1`)), ...range(15, 20).map(i => row(tr(i - 1000), `SL-${T}-2`)), ...range(20, 24).map(i => row(tr(i - 1000), `SL-LATE-${T}-02`)), ...range(24, 28).map(i => row(tr(i - 1000), `SL-${Y}-7`)), ...range(28, 32).map(i => row(tr(i - 1000), `SL-${Y}-2`))].join('\n'));
+  await p.evaluate(() => localStorage.setItem('bssg_sl_log_v1', JSON.stringify([{ list: 'SL-X-9', bs: 'SL2612280002' }])));
+  await p.click('[data-bssg="ps-btn"]'); await p.waitForFunction(() => document.querySelectorAll('[data-ps="printer"] option').length === 4);
+  const scan = async t => { await p.fill('[data-ps="in"]', t); await p.press('[data-ps="in"]', 'Enter'); };
+  const idle = async () => { await p.waitForTimeout(30); await p.waitForFunction(() => !document.querySelector('[data-ps-state="wait"],[data-ps-state="run"]'), null, { timeout: 15000 }); };
+  const top = () => p.$eval('[data-ps="jobs"] > div', e => e.getAttribute('data-ps-state') + '|' + e.textContent);
+  const btn = async t => { await p.click(`[data-ps="jobs"] button:has-text("${t}")`); await idle(); };
+  await scan('SL2612280001'); check('chưa chọn máy in → không in', jobs.length === 0 && /Choose the printer/.test(await p.textContent('[data-ps="msg"]')));
+  await p.selectOption('[data-ps="printer"]', 'P2');
+  await scan('sl2612280001'); await idle();
+  check('quét một cái là in, đúng thứ tự tờ, đúng máy', jobs.length === 1 && jobs[0].printer === 'P2' && jobs[0].ids.join() === SLS.SL2612280001.join(), JSON.stringify(jobs));
+  check('đánh dấu đã in, hiện tên list của kho', marks[0] === '9:' + SLS.SL2612280001.join() && (await top()).startsWith(`ok|✓ SL-${T}-1`), await top());
+  check('ô quét trống, vẫn đang chọn', await p.$eval('[data-ps="in"]', e => e.value === '' && document.activeElement === e));
+  await scan('SL2612280001'); await idle();
+  check('quét lại → dừng', jobs.length === 1 && /^stop.*ALREADY PRINTED: all 5/.test(await top()), await top());
+  await btn('Print all 5 again'); check('bấm in lại → in đủ', jobs.length === 2 && jobs[1].ids.length === 5);
+  // ba list, ba máy in, lúc plugin còn đang bận list của tab khác
+  P.other = 3; printed.clear(); jobs.length = 0;
+  await scan('SL2612280001'); await p.selectOption('[data-ps="printer"]', 'P1'); await scan('SL2612280002'); await scan('SL2612280002'); check('quét trùng khi đang chờ → báo, bỏ qua', /already in line/.test(await p.textContent('[data-ps="msg"]'))); await p.selectOption('[data-ps="printer"]', 'P3'); await scan('SL2612280003');
+  await idle();
+  check('xếp hàng: đủ 3 list, đúng máy, không gửi trùng', jobs.map(j => j.printer + j.ids[0]).join() === 'P21004,P11005,P31010', JSON.stringify(jobs));
+  jobs.length = 0; await scan('2'); await idle();
+  check('gõ 2 → list 2 hôm nay (không phải LATE, không phải hôm qua)', jobs.length === 1 && jobs[0].ids.join() === range(15, 20).join() && jobs[0].printer === 'P3', JSON.stringify(jobs) + await top());
+  await scan('late 2'); await idle(); check('gõ late 2', jobs.length === 2 && jobs[1].ids.join() === range(20, 24).join());
+  await scan('7'); await idle(); check('list hôm qua → hỏi trước', jobs.length === 2 && /not for today/.test(await top()), await top());
+  await btn('Print SL-' + Y + '-7'); check('đồng ý → in', jobs.length === 3 && jobs[2].ids.join() === range(24, 28).join());
+  await scan('99'); await idle(); check('không có list', jobs.length === 3 && /List not found: 99/.test(await top()));
+  await scan('SL2612289999'); await idle(); check('số SL lạ', jobs.length === 3 && /cannot find SL2612289999/.test(await top()));
+  // huỷ: bỏ qua. Lý do khác: hỏi.
+  printed.clear(); jobs.length = 0; db[1005].state = 'canceled';
+  await scan('SL2612280002'); await idle(); check('đơn huỷ → bỏ, in phần còn lại', jobs.length === 1 && jobs[0].ids.join() === range(6, 10).join() && /1 orders left out/.test(await top()), await top());
+  db[1010].why = 'No label'; await scan('SL2612280003'); await idle(); check('đơn lỗi khác → hỏi', jobs.length === 1 && /1 orders cannot print: No label/.test(await top()), await top());
+  await btn('Print the other 4'); check('đồng ý → in 4', jobs.length === 2 && jobs[1].ids.length === 4);
+  // hỏng giữa chừng: không tự in lại, không đánh dấu
+  printed.clear(); jobs.length = 0; marks.length = 0; P.dropAt = 3;
+  await scan('SL2612280001'); await idle(); check('plugin tắt giữa chừng → dừng, không tự in lại', jobs.length === 1 && !marks.length && /closed while printing.*2 of 5 are printed/.test(await top()), await top());
+  await btn('Print only the 3 not printed'); check('in nốt 3 tem', jobs.length === 2 && jobs[1].ids.join() === '1002,1001,1000');
+  printed.clear(); jobs.length = 0; P.failAt = 2; await scan('SL2612280001'); await idle(); check('một tem lỗi → dừng', /1 of 5 stickers did not print/.test(await top()), await top());
+  db[1010].why = ''; P.on = false; await scan('SL2612280003'); await idle(); check('plugin chưa mở', /plugin/.test(await top()) && jobs.length === 1, await top()); P.on = true;
+  P.ver = '1.2.5.9'; printed.clear(); await scan('SL2612280003'); await idle(); check('plugin cũ', /too old/.test(await top()) && jobs.length === 1, await top()); P.ver = '1.2.6.3';
+  // sticker tiêu đề
+  await p.evaluate(() => { window.__t = 0; new MutationObserver(l => l.forEach(m => m.addedNodes.forEach(n => { if (n.id === 'bssg-ps-title') n.contentWindow.print = () => { window.__t++; }; }))).observe(document.body, { childList: true }); });
+  await p.click('[data-ps="title"]'); printed.clear(); jobs.length = 0;
+  await scan('SL2612280001'); await idle(); await p.waitForTimeout(100);
+  const h = await p.evaluate(() => document.getElementById('bssg-ps-title') && document.getElementById('bssg-ps-title').contentDocument.documentElement.outerHTML);
+  check('sticker tiêu đề: tên, số tem, mã', !!h && h.includes(T) && /5 stickers/.test(h) && h.includes('SL2612280001'));
+  const w = await ctx.newPage(); await w.setContent(h); await w.setViewportSize({ width: 384, height: 576 }); await w.screenshot({ path: '/tmp/ps_title.png' });
+  check('vừa đúng 1 tem', (await w.pdf({ preferCSSPageSize: true })).toString('latin1').match(/\/Type\s*\/Page\b/g).length === 1);
+  await w.screenshot({ path: '/tmp/ps_title.png' }); await w.close();
+  await p.screenshot({ path: '/tmp/ps.png' });
+  check('không gửi lệnh lạ, không lỗi trang', !bad.length && !errs, bad.join());
+  await b.close(); console.log(fail ? 'FAILED ' + fail : 'PASS ALL'); process.exit(fail ? 1 : 0);
+})();
