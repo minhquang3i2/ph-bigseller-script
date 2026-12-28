@@ -215,6 +215,16 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   await sel2('SL-0102-1'); await p2.click('[data-sl="print"]'); w5 = await (await p2.waitForSelector('[data-sl="go-all"]'), go(p2, 'go-all')); check('in tất cả: 5 đơn', (await w5.$eval('.q', e => e.textContent)).split(',').length === 5);
   // F có 3 món nhưng tờ giả chỉ đếm 1 món/đơn → phải đóng dấu STOP, không tự in
   await w5.waitForSelector('[data-bssg="sl-stop"]'); await w5.waitForTimeout(900); check('tờ BigSeller lệch số món → STOP, không tự in', !(await w5.evaluate(() => window.__printed)) && /STOP.*5 items, expected 7/.test(await m2()), await m2());
+  // 5.1: mã chỉ khác chỗ dấu gạch → in luôn, có dòng nhắc; gạch giữa hai chữ số, khác số lượng, hoặc hai mã cùng có trong đơn → vẫn dừng
+  const H1 = set('MX0000000011', 'processing', I(['L2TGD0393-CB2-SHORT', 1])), H2 = set('MX0000000012', 'processing', I(['L2TGD0393-CB2-LONG', 1]));
+  DET['SL-0102-4'] = [[H1, [['L2TGD0393-CB-2SHORT', 1]]], [H2, [['l2tgd0393-CB-2LONG', 1]]]]; SRV['SL-0102-4'] = [H1, H2].join();
+  const bad = [[[['TNT2.20001-1CB2', 1]], ['TNT2.200011-CB2', 1]], [[['A-CB-2', 1]], ['A-CB2', 2]], [[['A-CB-2', 1], ['A-CB2', 1]], ['A-CB2', 2]], [[['A-CB-2', 1]], ['A-CB3', 1]]];
+  bad.forEach((x, i) => { const T = set('MX000000002' + i, 'processing', I(x[1])); DET['SL-0103-' + (i + 1)] = [[T, x[0]]]; SRV['SL-0103-' + (i + 1)] = T; });
+  await p2.waitForTimeout(700); await p2.click('[data-sl="refresh"]'); await p2.waitForTimeout(300); await sel2('SL-0102-4');
+  w5 = await go(p2, 'print'); check('mã chỉ khác dấu gạch → bấm một lần in luôn, có nhắc', (await w5.$eval('.q', e => e.textContent)).split(',').length === 2 && /Checked: same as the Pickup file\.Same product, only the dash.*\(2 orders\).*L2TGD0393-CB-2SHORT = L2TGD0393-CB2-SHORT, L2TGD0393-CB-2LONG = L2TGD0393-CB2-LONG\./.test(await stamp(w5)), await stamp(w5));
+  await p2.waitForTimeout(900); check('khác dấu gạch → không STOP', !(await w5.$('[data-bssg="sl-stop"]')) && /is ready/.test(await m2()), await m2());
+  for (let i = 1; i <= bad.length; i++) { await sel2('SL-0103-' + i); n0 = ctx.pages().length; await p2.click('[data-sl="print"]'); await p2.waitForSelector('[data-sl="go-todo"]'); check('lệch thật → vẫn dừng ' + i, ctx.pages().length === n0 && /products differ/.test(await rep(p2)), await rep(p2)); }
+  for (let i = 1; i <= bad.length; i++) delete SRV['SL-0103-' + i]; delete SRV['SL-0102-4']; await p2.click('[data-sl="refresh"]'); await p2.waitForTimeout(300);
   // hai kiện chung một mã: in cả hai
   db.TW1 = { id: 8001, trackingNo: 'TW00000001', state: 'processing', orderItemList: I(['X', 1]) }; db.TW2 = { id: 8002, trackingNo: 'TW00000001', state: 'processing', orderItemList: I(['Y', 1]) }; TWIN = true;
   DET['SL-0102-3'] = [['TW00000001', [['X', 1], ['Y', 1]]]]; SRV['SL-0102-3'] = 'TW00000001'; await p2.click('[data-sl="refresh"]'); await p2.waitForTimeout(300); await sel2('SL-0102-3');

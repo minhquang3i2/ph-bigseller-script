@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.0
+// @version      5.1
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.0';
+  window.__phmpLoader = '5.1';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.0' };
+  var bundled = { v: '5.1' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.0
+// @version      5.1
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.0';
+  var VERSION = '5.1';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1061,9 +1061,28 @@
     for (k in b) if (Object.prototype.hasOwnProperty.call(b, k) && !Object.prototype.hasOwnProperty.call(a, k)) out.push(k + ': file 0, BigSeller ' + b[k]);
     return out.join('; ');
   }
+  // 5.1 (28/12): kho ghi CB-2SHORT, BigSeller ghi CB2-SHORT → cùng hàng, không chặn in. Bỏ dấu gạch rồi so lại.
+  // Gạch nằm GIỮA HAI CHỮ SỐ thì giữ: TNT2.20001-1CB2 và TNT2.200011-CB2 có thể là hai hàng khác nhau → vẫn dừng.
+  function slDash(pairs) {
+    return pairs.map(function (x) { return [String(x[0] || '').trim().replace(/-+/g, function (m, at, all) { return /\d/.test(all.charAt(at - 1)) && /\d/.test(all.charAt(at + m.length)) ? '-' : ''; }), x[1]]; });
+  }
+  // Trong cùng một đơn có hai mã chỉ khác dấu gạch thì không gộp, để người xem.
+  function slSameButDash(file, big) {
+    function n(o) { return Object.keys(slSum(o)).length; }
+    var a = slDash(file), b = slDash(big);
+    return n(a) === n(file) && n(b) === n(big) && !slDiff(a, b);
+  }
+  // «mã trong file = mã BigSeller» cho các mã chỉ khác dấu gạch, để ghi dòng nhắc trên tờ.
+  function slDashPairs(file, big) {
+    var by = {}, out = [], i, b = slDash(big), f = slDash(file);
+    function up(x) { return String(x || '').trim().toUpperCase(); }
+    for (i = 0; i < big.length; i++) by[up(b[i][0])] = up(big[i][0]);
+    for (i = 0; i < file.length; i++) { var x = up(file[i][0]), y = by[up(f[i][0])]; if (y && y !== x) out.push(x + ' = ' + y); }
+    return out;
+  }
   // orders = [[mã, [[SKU, SL], …] | null], …] theo thứ tự trong file; more = { badRows, also }
   function slCompare(orders, res, more) {
-    var p = { todo: [], done: [], dead: [], diff: [], noItems: 0, tabs: {}, lines: [] }, i, k;
+    var p = { todo: [], done: [], dead: [], diff: [], dash: [], noItems: 0, tabs: {}, lines: [] }, i, k;
     for (i = 0; i < orders.length; i++) {
       var t = orders[i][0], ids = res.all[t] || [], todo = [], done = [], why = [];
       for (k = 0; k < ids.length; k++) {
@@ -1083,7 +1102,7 @@
       }
       (todo.length ? p.todo : p.done).push({ t: t, ids: id, qty: ok ? qty : NaN, combo: combo });
       if (!ok || !orders[i][1]) p.noItems++;
-      else { var d = slDiff(orders[i][1], big); if (d) p.diff.push([t, d]); }
+      else { var d = slDiff(orders[i][1], big); if (d) { if (slSameButDash(orders[i][1], big)) p.dash.push([t, slDashPairs(orders[i][1], big)]); else p.diff.push([t, d]); } }
     }
     // Mọi điểm lệch đều thành dòng báo, không cắt bớt.
     for (i = 0; i < p.dead.length; i++) p.lines.push(p.dead[i][0] + ': ' + p.dead[i][1] + '. Will not print.');
@@ -1169,7 +1188,7 @@
       for (r = 0; r < info.length; r++) side += '<div style="font-size:2.6cqw">' + info[r][0] + ': </div><div style="font-size:' + (r < 3 ? 3.6 : slFit(doc, info[r][1], SL.SIDE_W, 3.6)) + 'cqw;font-weight:700;line-height:1.1;margin-bottom:.8cqw;overflow-wrap:anywhere">' + escapeHtml(info[r][1]) + ' </div>';
       d.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;padding:1cqw 1.5cqw">' +
         '<div data-bssg="sl-name">' + big + '</div><div style="width:' + SL.SIDE_W + 'cqw;flex:none">' + side + '</div></div>' +
-        '<div style="font-size:2.9cqw;padding:.5cqw 1.5cqw 1cqw;overflow-wrap:anywhere">' + (job.notes.length ? job.notes.map(escapeHtml).join('<br>') : 'Checked: same as the Pickup file.') + '</div>';
+        '<div style="font-size:2.9cqw;padding:.5cqw 1.5cqw 1cqw;overflow-wrap:anywhere">' + (job.notes.length ? job.notes.map(escapeHtml).join('<br>') : 'Checked: same as the Pickup file.') + (job.dash ? '<br>' + escapeHtml(job.dash) : '') + '</div>';
       head.insertBefore(d, head.firstChild);
       // Tờ BigSeller rộng cố định 210mm, bảng hàng 771px: in giấy 4 inch bị cắt bên phải (mất cả cột Qty).
       // Giấy hẹp thì thu cả tờ cho vừa bề ngang, từng nấc 2mm (không dàn lại dòng vì cột rộng cố định). Giấy A4 giữ nguyên.
@@ -1330,7 +1349,14 @@
     if (p.dead.length) notes.push('Not on this sheet: ' + p.dead.map(function (x) { return x[0] + ' (' + x[1] + ')'; }).join(', '));
     if (p.diff.length) notes.push('Products differ from the Pickup file: ' + p.diff.map(function (x) { return x[0]; }).join(', '));
     if (p.lines.length > p.dead.length + p.diff.length) notes.push.apply(notes, p.lines.slice(p.dead.length + p.diff.length));
-    var job = { name: p.name, gone: p.dead.length, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
+    // Dòng nhắc nhỏ, không tính là lỗi: tờ in vẫn đúng, chỉ là cách ghi mã khác nhau.
+    var dash = '', pairs = {};
+    if (p.dash && p.dash.length) {
+      p.dash.forEach(function (x) { x[1].forEach(function (y) { pairs[y] = 1; }); });
+      pairs = Object.keys(pairs);
+      dash = 'Same product, only the dash in the code is different (' + p.dash.length + ' orders). File = BigSeller: ' + pairs.slice(0, 4).join(', ') + (pairs.length > 4 ? ' and ' + (pairs.length - 4) + ' more' : '') + '.';
+    }
+    var job = { name: p.name, dash: dash, gone: p.dead.length, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
       packages: ids.length, items: items, combo: combo, notes: notes, key: SL.KEY_PREFIX + Date.now() + '-phmp' };
     var v = ids.join(','), saved = false;
     // sessionStorage của tab in là đủ (thử thật 28/12) → không làm đầy thêm localStorage của BigSeller.

@@ -12,6 +12,7 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 - New Pickup file: click **New file**, paste the link. Do it on one computer only.
 - The script finds orders in every BigSeller tab and compares each order with the Pickup file (order, products, quantity).
 - All the same: it prints. Something is different: **nothing is printed**, a red box shows every problem. Read it, then choose what to print.
+- Product codes that differ only in where the dash sits (`CB-2SHORT` and `CB2-SHORT`) count as the same product: it prints, with a note on the sheet. A dash between two numbers still counts (`1-1` is not `11`).
 - Canceled orders are never printed.
 - A sheet with a red **STOP** line is not complete. Do not use it, print again.
 - Keep the BigSeller Orders tab open until the sheet is printed.
