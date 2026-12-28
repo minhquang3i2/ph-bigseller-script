@@ -44,11 +44,22 @@ The table is right only for stickers printed this way. Stickers printed from the
 
 Without the helper the stickers print one list at a time.
 
+## Scan station (pickers and packers scan their badge)
+
+Use it on ONE computer, the one next to the sticker printers. Nothing happens on a computer until someone clicks **Scan station**.
+
+1. First time: **Scan station** > **Set up**: print the badges and the area codes. Printers are set in **Print sticker**.
+2. Picker: scan your badge, then 1 to 4 summary lists. The screen says where each box goes. When you come back, scan only your badge.
+3. Packer: scan your badge. The screen gives your list and the area, the stickers print. When you finish, scan your badge again: next list.
+4. Lunch or home: scan **DONE**, then your badge.
+
+Times are kept on that computer (**Admin** > **Save all times**). With a station code it also fills the PACKER tab: empty cells only, never over what an admin typed. Two computers do not share their lists yet.
+
 ## For developers
 
 - `core.js` holds all the features. Edit this file. `mark-printed.user.js` is the file people install: a small loader with a copy of `core.js` inside. It is built, do not edit it by hand.
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_station.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

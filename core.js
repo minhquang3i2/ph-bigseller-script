@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.3
+// @version      5.4
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.3';
+  var VERSION = '5.4';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -255,7 +255,7 @@
   }
 
   function tick() {
-    var s = onProcessingPage() ? readSort() : null;
+    var s = onProcessingPage() && !scIsOpen() ? readSort() : null;      // 5.4: trạm quét che cả trang thì không ai in từ trang này
     var state = !s ? 'none' : (isOk(s) ? 'ok' : 'bad:' + s.id + '|' + s.text);
     if (state.indexOf('bad:') === 0) {
       if (!badSince) badSince = Date.now();
@@ -1931,15 +1931,15 @@
   function psSum(job, good) { var x = job.total - good.length - (job.canceled || 0); return 'List: ' + job.total + ' orders' + (job.canceled ? ', ' + job.canceled + ' canceled' : '') + (x > 0 ? ', ' + x + ' not printed now' : ''); }
   // Cho print-helper vẽ: big = [chữ, cao tối đa so với tờ], rows = [nhãn, chữ], qr = các dòng ô đen trắng.
   function psTitleData(job, f, good) {
-    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), blank = '______________';
-    return { big: cut > 0 ? [[name.slice(0, cut), 0.09], [name.slice(cut + 1), 0.2]] : [[name, 0.2]], rows: [[psSum(job, good), psCount(job, good)], ['Picker', who.picker || blank], ['Packer', who.packer || blank], ['Printed', psNow() + '  Printer ' + (psSlots().indexOf(job.printer) + 1)]], qr: qrRows(code), code: code };
+    var sc = scTitle(f.name), who = sc || slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), blank = '______________';
+    return { big: (cut > 0 ? [[name.slice(0, cut), 0.09], [name.slice(cut + 1), 0.2]] : [[name, 0.2]]).concat(sc && sc.zone ? [[sc.zone, 0.12]] : []), rows: [[psSum(job, good), psCount(job, good)], ['Picker', who.picker || blank], ['Packer', who.packer || blank], ['Printed', psNow() + '  Printer ' + (psSlots().indexOf(job.printer) + 1)]], qr: qrRows(code), code: code };
   }
   function psTitleHtml(job, f, good) {
-    var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), at = psNow(), blank = '______________';
+    var sc = scTitle(f.name), who = sc || slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), at = psNow(), blank = '______________';
     function big(t, max) { return '<div style="font-size:' + Math.min(max, 88 / (t.length * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.05;white-space:nowrap">' + escapeHtml(t) + '</div>'; }
     function row(k, v) { return '<div style="font-size:4mm;margin-top:1.5mm">' + k + '</div><div style="font-size:' + Math.min(7.5, 88 / (Math.max(1, v.length) * 0.62)).toFixed(1) + 'mm;font-weight:700;line-height:1.1;white-space:nowrap;overflow:hidden">' + escapeHtml(v) + '</div>'; }
     return '<!doctype html><html><head><meta charset="utf-8"><title>' + escapeHtml(name) + '</title><style>@page{size:4in 6in;margin:0}html,body{margin:0;background:#fff;color:#000;font-family:Arial,Helvetica,sans-serif}</style></head><body>' +
-      '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 30) : big(name, 30)) +
+      '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), sc ? 24 : 30) : big(name, sc ? 24 : 30)) + (sc && sc.zone ? big(sc.zone, 16) : '') +
       '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + psCount(job, good) + '</div>' +
       '<div style="font-size:4mm">' + escapeHtml(psSum(job, good)) + '</div>' + row('Picker', who.picker || blank) + row('Packer', who.packer || blank) + row('Printed', at) +
       '<div style="display:flex;align-items:center;gap:6mm;margin-top:4mm">' + qrSvg(code, 'width:27mm;height:27mm;flex:none') + '<b style="font-size:5mm">' + escapeHtml(code) + '</b></div></div></body></html>';
@@ -1971,7 +1971,12 @@
     if (i === null) { psMsg('Not printed. Click the box of your printer first, then scan.'); return; }
     psAdd(text, null, psSlots()[i]); psHome();
   }
+  function psAnswer(j, a) {      // bấm một nút trên thẻ STOP
+    var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k];
+    psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer);
+  }
   function psDraw() {
+    scPrinters();
     var C = { wait: ['#475569', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#15803d', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
     [].forEach.call(psBox.querySelectorAll('[data-ps-slot]'), function (col) {
       var name = psSlots()[col.getAttribute('data-ps-slot')], box = col.querySelector('[data-ps="jobs"]');
@@ -1982,7 +1987,7 @@
         d.setAttribute('data-ps-state', j.state); d.setAttribute('data-ps-id', j.id);
         if (j.state === 'stop' && j.ask) j.ask.forEach(function (a) {
           var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:#dc2626;border-color:#dc2626';
-          b.addEventListener('click', function () { var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k]; psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psHome(); });
+          b.addEventListener('click', function () { psAnswer(j, a); psHome(); });
           d.appendChild(b);
         });
         box.appendChild(d);
@@ -2072,6 +2077,540 @@
       if (ev.key === 'Enter') { var x = buf; buf = ''; if (x.length > 1) { ev.preventDefault(); psScan(null, x); } } else if (ev.key.length === 1) buf += ev.key;
     }, true);
     window.addEventListener('beforeunload', function (ev) { if (psRunning || psJobs.some(function (j) { return j.state === 'run'; })) { ev.preventDefault(); ev.returnValue = ''; } });
+  }
+
+  // ===== 5.4: SCAN STATION: picker và packer tự quét thẻ, giờ và khu tự ghi =====
+  //   Một PC cạnh máy in tem làm trạm. Picker: quét thẻ + 1–4 list, màn hình nói ngay để thùng ở khu nào (khu ít thùng nhất) hoặc đưa cho packer nào.
+  //   Quay lại quét thẻ một lần là xong cả đợt. Packer: quét thẻ thì list cũ đóng, trạm giao list kế tiếp và in tem. Packer không tự chọn list.
+  //   Lưu ở IndexedDB của máy trạm trước (localStorage của BigSeller hay đầy), ghi vào tab PACKER chạy nền sau, qua phần «nơi ghi» tách riêng ở cuối.
+  //   Không đổi trạng thái đơn. Tem in bằng phần Print sticker nên vẫn kiểm đủ đơn và báo «ALREADY PRINTED».
+  var SC = {
+    DB: 'bssg_station', LOCK: 'bssg-station', AREAS: 6, CAP: 15, MAX: 4, QUICK_MIN: 10, SAME_MIN: 3, FAST: 3, OLD_MIN: 720, JT_HOUR: 20,
+    WHO_MS: 120000, TWICE_MS: 1500, KEEP_DAYS: 120, SHOW_DAYS: 2, READ_MS: 90000, BUSY_MS: 600000,
+    WRITE_EVERY_MS: 20000, SETTLE_MS: 60000, BATCH: 40,
+    JT_RE: /^(JT[A-Z0-9]{8,}|82\d{10})$/i, BADGE_RE: /^(PICKER|PACKER)-([A-Z0-9][A-Z0-9-]*)$/, AREA_RE: /^AREA-([1-9])$/
+  };
+  window.__bssgSC = SC;
+  var scBox = null, scBtn = null, scDb = null, scMeta = null, scL = {}, scSaved = {}, scUndo = [], scQueue = Promise.resolve(), scOn = false, scFree = null;
+  var scWho = null, scPut = null, scAsk = '', scDone = false, scUntil = 0, scLast = ['', 0], scM = null, scBad = '', scWriting = false, scNote = '', scPeopleAt = -1, scPeople = null, scRead = 0;
+
+  function scQ(k) { return scBox.querySelector('[data-sc="' + k + '"]'); }
+  function scIsOpen() { return !!scBox && scBox.style.display !== 'none'; }
+  function scNow() { return Date.now(); }
+  function scMin(t) { return Math.floor((scNow() - t) / 60000); }
+  function scTime(t) { return t ? new Date(t).toTimeString().slice(0, 5) : ''; }
+  function scS(n, w) { return n + ' ' + w + (n === 1 ? '' : /x$/.test(w) ? 'es' : 's'); }
+
+  // ----- lưu trên máy trạm -----
+  function scOpenDb() {
+    return new Promise(function (ok, no) {
+      var r = indexedDB.open(SC.DB, 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('kv'); r.result.createObjectStore('lists', { keyPath: 'id' }); };
+      r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; r.onblocked = function () { no(new Error('blocked')); };
+    });
+  }
+  function scGetAll() {
+    return new Promise(function (ok, no) { var r = scDb.transaction('lists').objectStore('lists').getAll(); r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; });
+  }
+  function scGetMeta() {
+    return new Promise(function (ok, no) { var r = scDb.transaction('kv').objectStore('kv').get('meta'); r.onsuccess = function () { ok(r.result || null); }; r.onerror = function () { no(r.error); }; });
+  }
+  function scFix(m) {
+    m = m || {}; m.cap = m.cap || []; m.old = m.old || []; m.full = m.full || []; m.names = m.names || [];
+    for (var i = 0; i < SC.AREAS; i++) { m.cap[i] = m.cap[i] || SC.CAP; m.old[i] = m.old[i] || 0; }
+    return m;
+  }
+  // Chỉ ghi list nào vừa đổi. Trả false nếu không lưu được (khi đó hiện thanh đỏ, không im lặng).
+  function scSave() {
+    if (!scDb) return Promise.resolve(false);
+    return new Promise(function (ok) {
+      var put = {}, gone = [], id, j;
+      for (id in scL) if ((j = JSON.stringify(scL[id])) !== scSaved[id]) put[id] = j;
+      for (id in scSaved) if (!scL[id]) gone.push(id);
+      try {
+        var t = scDb.transaction(['kv', 'lists'], 'readwrite'), s = t.objectStore('lists');
+        t.objectStore('kv').put(scMeta, 'meta');
+        for (id in put) s.put(JSON.parse(put[id]));
+        gone.forEach(function (x) { s.delete(x); });
+        t.oncomplete = function () { for (id in put) scSaved[id] = put[id]; gone.forEach(function (x) { delete scSaved[x]; }); scBad = ''; ok(true); };
+        t.onabort = t.onerror = function () { scBad = 'NOT SAVED on this computer: ' + (t.error && t.error.message || 'storage error') + '. Tell the admin.'; ok(false); };
+      } catch (e) { scBad = 'NOT SAVED on this computer: ' + e.message + '. Tell the admin.'; ok(false); }
+    });
+  }
+  function scLoad() {
+    return scOpenDb().then(function (d) { scDb = d; return Promise.all([scGetMeta(), scGetAll()]); }).then(function (x) {
+      scMeta = scFix(x[0]); scL = {}; scSaved = {};
+      x[1].forEach(function (l) {
+        var last = l.ae || l.as || l.pe || l.ps, days = (scNow() - last) / 864e5;
+        if (l.st === 'done' && days > SC.KEEP_DAYS) { scSaved[l.id] = '-'; return; }      // xoá ở lần lưu kế tiếp
+        if (l.st === 'done' && days > SC.SHOW_DAYS && !scDiff(l)) return;                 // vẫn nằm trong máy, chỉ không nạp
+        scL[l.id] = l; scSaved[l.id] = JSON.stringify(l);
+      });
+    });
+  }
+
+  // ----- người: thẻ PICKER-TEN / PACKER-TEN. Tên thật chỉ đọc lúc chạy từ file Pickup, không nằm trong mã này -----
+  function scKey(n) { return String(n || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toUpperCase().replace(/[^A-Z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30).replace(/-+$/, ''); }
+  function scDir() {      // { picker: {khoá: [tên, số list]}, packer: {…} }
+    if (scPeople && scPeopleAt === slData.at) return scPeople;
+    var d = { picker: {}, packer: {} }, k;
+    function add(r, n, c) { n = String(n || '').trim(); var x = scKey(n); if (!x) return; if (!d[r][x]) d[r][x] = [n, 0]; d[r][x][1] += c; }
+    for (k in slData.people) if (Object.prototype.hasOwnProperty.call(slData.people, k)) { add('packer', slData.people[k].packer, 1); add('picker', slData.people[k].picker, 1); }
+    scMeta.names.forEach(function (x) { add(x[0], x[1], 0); });
+    scPeople = d; scPeopleAt = slData.at; return d;
+  }
+  function scPerson(code) {
+    var m = SC.BADGE_RE.exec(code); if (!m) return null;
+    var r = m[1].toLowerCase(), hit = scDir()[r][m[2]] || scDir()[r === 'picker' ? 'packer' : 'picker'][m[2]];
+    return { c: code, r: r, k: m[2], n: hit ? hit[0] : m[2].toLowerCase().replace(/(^|-)(\w)/g, function (a, b, x) { return (b ? ' ' : '') + x.toUpperCase(); }) };
+  }
+
+  // ----- list -----
+  function scAll() { return Object.keys(scL).map(function (k) { return scL[k]; }); }
+  function scAp(l) { return String(l.set !== undefined ? l.set : (slData.people[l.id] || {}).packer || '').trim(); }      // packer do admin chọn
+  function scNo(id) { return id.replace(/^SL-/, '').replace(slDay(id) === 0 ? /(^|-)\d{4}-/ : /^$/, '$1').replace(/^-/, '').replace(/^LATE(\d)/, 'LATE-$1'); }
+  function scJt(tr) { return tr.length > 0 && tr.filter(function (t) { return SC.JT_RE.test(t); }).length * 2 > tr.length; }
+  function scRank(l) { return l.g === 'late' ? 0 : l.g === 'jt' && new Date().getHours() < SC.JT_HOUR ? 1 : 2; }
+  function scSort(a, b) { return scRank(a) - scRank(b) || a.pe - b.pe || a.id.localeCompare(b.id, 'en', { numeric: true }); }
+  function scMine(k) { return scAll().filter(function (l) { return l.st === 'pick' && scKey(l.pk) === k; }); }
+  function scHold(k) { return scAll().filter(function (l) { return l.st === 'pack' && scKey(l.pa) === k; })[0] || null; }
+
+  // ----- khu: luôn chọn khu ít thùng nhất, tính cả thùng đang trên đường tới -----
+  function scIn(n) { return scMeta.old[n - 1] + scAll().reduce(function (s, l) { return s + (l.st === 'ready' && l.spot === n ? l.bx : 0); }, 0); }
+  function scDue(n) { return scAll().filter(function (l) { return l.st === 'pick' && l.dest === n && !scAp(l); }).length; }
+  function scLevel(n) { return scMeta.full.indexOf(n) >= 0 ? 2 : scIn(n) + scDue(n) >= scMeta.cap[n - 1] ? 1 : 0; }
+  function scBest() {
+    var a = []; for (var i = 1; i <= SC.AREAS; i++) a.push(i);
+    return a.sort(function (x, y) { return scLevel(x) - scLevel(y) || (scIn(x) + scDue(x)) - (scIn(y) + scDue(y)) || x - y; })[0];
+  }
+  function scDest(batch) {      // cả đợt một khu nếu còn chỗ
+    var d = (batch.filter(function (x) { return x.dest && !scAp(x); })[0] || {}).dest;
+    return d && !scLevel(d) ? d : scBest();
+  }
+  function scPlace(l) { return l.hand ? l.hand + '’s table' : 'Area ' + l.spot; }
+
+  // ----- màn hình nói gì -----
+  function scSay(kind, who, big, small, more) { scM = { k: kind, w: who, b: [].concat(big), s: small }; for (var x in more || {}) scM[x] = more[x]; }
+  function scHello() { scSay('', 'Good day', 'Scan your badge', 'Pickers: then scan 1 to 4 lists. Packers: only your badge.'); }
+  function scRest() { scWho = null; scPut = null; scAsk = ''; scDone = false; }
+
+  // ----- picker -----
+  function scClose(l, batch) {
+    var ap = scAp(l), old = scMin(l.ps) > SC.OLD_MIN;
+    l.st = 'ready'; l.pe = scNow(); l.pu = old ? 1 : 0; l.open = 0; l.hand = ap; l.red = scKey(ap) !== scKey(l.saw) ? 1 : 0;
+    l.spot = ap ? 0 : l.dest || scDest(batch || []);
+  }
+  function scPicker(p, ask) {
+    var m = scMine(p.k), now = scNow();
+    scWho = p; scPut = null;
+    if (!m.length) {
+      var q = scAll().filter(function (l) { return l.st === 'ready' && scKey(l.pk) === p.k && !l.hand && scMin(l.pe) < SC.QUICK_MIN; });
+      if (q.length) scPut = q.map(function (l) { return l.id; });
+      scSay('', 'Hi ' + p.n, 'Scan 1 to 4 lists', q.length ? 'Did you put the boxes in another area? Scan the real area.' : 'Take them from the top of the tray.', { chips: q.length ? 'back' : '' });
+      return;
+    }
+    var min = Math.floor((now - Math.max.apply(null, m.map(function (l) { return l.ps; }))) / 60000);
+    if (min < SC.QUICK_MIN && ask !== p.c) {
+      scAsk = p.c;
+      scSay('ask', p.n + ', you took a list ' + min + ' min ago', 'Finished already?', 'Yes: scan your badge again. One more list? Scan the list. Not finished? Just go.', { chips: 'go' });
+      return;
+    }
+    m.forEach(function (l) { scClose(l, m); }); scPut = m.map(function (l) { return l.id; });
+    var red = m.filter(function (l) { return l.red; }), hi = 'Welcome back, ' + p.n + '. ' + scS(m.length, 'list') + ' finished.', tail = 'Boxes in another area? Scan the real area. A list not finished? Click it off.';
+    if (red.length) scSay('no', hi, red.map(function (l) { return l.hand ? 'Bring ' + scNo(l.id) + ' to ' + l.hand : 'Take ' + scNo(l.id) + ' to Area ' + l.spot; }), 'The admin changed it while you were picking. Then scan your next lists. ' + tail, { chips: 'back' });
+    else scSay('ok', hi, 'Scan your next lists', tail, { chips: 'back' });
+  }
+  function scList(id, sl) {
+    var l = scL[id], p = scWho;
+    if (l && l.st === 'pick') return scSay('no', id, l.pk + ' is picking it', p && scKey(l.pk) === p.k ? 'Finished? Scan your badge.' : 'Take another list from the tray.');
+    if (l && l.st === 'ready') return scSay('', id, l.hand ? 'It is at ' + l.hand + '’s table' : 'It waits in Area ' + l.spot, 'Packers: scan your badge to get a list.');
+    if (l) return scSay('no', 'STOP ' + id, 'Already given', (l.st === 'done' ? 'Packed by ' : l.pa + ' has it now, ') + (l.st === 'done' ? l.pa + ', ' : '') + 'stickers printed ' + scTime(l.as) + '. Problem? Ask the admin.');
+    if (!p || p.r !== 'picker') return scSay('no', id, 'Scan a picker badge first', 'This list is not picked yet.');
+    var m = scMine(p.k), late = m.filter(function (x) { return !x.open && scMin(x.ps) >= SC.QUICK_MIN; });
+    if (late.length) return scSay('no', p.n + ', you still have ' + scS(late.length, 'open list'), 'Scan your badge first', 'That finishes them. Then scan the next lists.');
+    if (m.length >= SC.MAX) return scSay('no', p.n, 'You have ' + SC.MAX + ' lists', 'That is the most. Go and pick.');
+    var tr = slData.lists[id] || [];
+    l = scL[id] = { id: id, sl: sl || '', g: /LATE/.test(id) ? 'late' : scJt(tr) ? 'jt' : '', o: tr.length, st: 'pick', pk: p.n, ps: scNow(), bx: 1, dest: 0, w: {} };
+    l.saw = scAp(l); l.dest = l.saw ? 0 : scDest(m); scPut = null;
+    var k = m.length + 1, crowd = !l.saw && scLevel(l.dest);
+    scSay('ok', p.n + ', list ' + k + ' of ' + SC.MAX + '. When it is picked:', scNo(id) + (l.saw ? ': give to ' + l.saw : ': Area ' + l.dest),
+      (crowd ? 'ALL AREAS ARE FULL. Tell the admin. ' : '') + (k < SC.MAX ? 'Scan one more, or go and pick.' : 'Go and pick.') + ' When you come back, scan only your badge.', { chips: 'go' });
+  }
+  function scArea(n) {
+    var a = scPut && scWho ? scPut.map(function (x) { return scL[x]; }).filter(function (l) { return l && l.st === 'ready' && !l.hand; }) : [];
+    if (n > SC.AREAS) return scSay('no', 'Area ' + n, 'This area is not used', 'Scan another area.');
+    if (!a.length) return scSay('no', 'Area ' + n, 'Scan your picker badge first', 'Then scan the area where your boxes are.');
+    a.forEach(function (l) { l.spot = n; });
+    scSay('ok', scWho.n + ', saved.', a.map(function (l) { return scNo(l.id); }).join(', ') + ': Area ' + n, 'Now scan your next lists.', { chips: 'back' });
+  }
+
+  // ----- packer -----
+  function scChoose(k) {
+    var r = scAll().filter(function (l) { return l.st === 'ready'; }), own = r.filter(function (l) { return scKey(scAp(l)) === k; })
+      .sort(function (a, b) { return (scKey(b.hand) === k) - (scKey(a.hand) === k) || scSort(a, b); });
+    if (own.length) return [own[0], 'From the admin'];
+    r = r.filter(function (l) { return !scAp(l); }).sort(scSort);
+    return r.length ? [r[0], scRank(r[0]) === 0 ? 'Late list' : scRank(r[0]) === 1 ? 'J&T, before 8 PM' : 'Waiting longest'] : null;
+  }
+  function scSlot() {      // máy in ít việc nhất; bằng nhau thì máy lâu chưa dùng nhất
+    var s = psSlots(), best = -1, bn = 0, bu = 0;
+    s.forEach(function (name, i) {
+      if (!name) return;
+      var n = psJobs.filter(function (j) { return j.printer === name && (j.state === 'wait' || j.state === 'run'); }).length, u = Math.max.apply(null, [0].concat(scAll().filter(function (l) { return l.pr === i + 1; }).map(function (l) { return l.as || 0; })));
+      if (best < 0 || n < bn || (n === bn && u < bu)) { best = i; bn = n; bu = u; }
+    });
+    return best;
+  }
+  function scGive(p, l, pre, why) {
+    var i = scSlot(), here = scKey(l.hand) === p.k;
+    l.st = 'pack'; l.pa = p.n; l.as = scNow(); l.why = why; l.at = here ? 1 : 0; l.pr = i + 1;
+    scSay('ok', pre + p.n + ', your list:', [l.id, here ? 'At your table' : l.spot ? 'Area ' + l.spot : 'Box: ask ' + l.pk],
+      (i < 0 ? 'No printer is set up here. Ask the admin for the stickers. ' : 'Take ' + (l.o ? l.o + ' stickers' : 'the stickers') + ' from printer ' + (i + 1) + '. ') +
+      (here ? 'The box is at your table.' : l.bx > 1 ? 'Find the ' + l.bx + ' boxes with this list.' : 'Find the box with this list on the lid.'), { tag: why, slot: i, print: l.id });
+  }
+  function scNext(p, pre, ask, other) {
+    scWho = null;
+    var own = scAll().some(function (l) { return l.st === 'ready' && scKey(scAp(l)) === p.k; }), w = scAll().filter(function (l) { return l.st === 'pick' && scKey(scAp(l)) === p.k; })[0];
+    if (!own && w && !other) {      // packer tới quét trước khi picker kịp quét
+      if (ask === 'box' + p.c) { scClose(w); w.red = 0; scGive(p, w, pre, 'From the admin'); return; }
+      scAsk = 'box' + p.c;
+      scSay('ask', pre + p.n + '. ' + w.id + ' is for you', 'Is the box at your table?', 'Yes: scan your badge again. No: ' + w.pk + ' is still picking it.', { other: p.c });
+      return;
+    }
+    var x = scChoose(p.k);
+    if (!x) scSay('', pre + p.n, 'No list is ready', 'Wait near the desk, then scan your badge again.');
+    else scGive(p, x[0], pre, x[1]);
+  }
+  function scPacker(p, ask) {
+    var h = scHold(p.k), done = scDone, min = h ? scMin(h.as) : 0, pre = 'Hi ';
+    scDone = false; scPut = null; scWho = null;
+    if (h && min > SC.OLD_MIN) { h.st = 'done'; h.ae = 0; h.nu = 1; pre = h.id + ' was never closed. No finish time saved. '; h = null; }      // không bịa giờ xong
+    if (!h) {
+      if (done) return scSay('ok', p.n + ' has no open list', 'See you later', '');
+      return scNext(p, pre, ask);
+    }
+    if (!done && min < SC.SAME_MIN) return scSay('', p.n + ', you just got this list', [h.id, h.at ? 'At your table' : h.spot ? 'Area ' + h.spot : 'Box: ask ' + h.pk], 'Nothing changed.');
+    var fast = min * SC.FAST < h.o;
+    if (fast && ask !== (done ? 'home' : 'next') + p.c) {
+      scAsk = (done ? 'home' : 'next') + p.c; scDone = done;
+      return scSay('ask', p.n + ': ' + h.o + ' orders in ' + min + ' min', 'All packed?', 'Yes: scan your badge again. No: go on packing.');
+    }
+    h.st = 'done'; h.ae = scNow(); h.fast = fast ? 1 : 0;
+    if (done) return scSay('ok', h.id + ' is finished, ' + p.n, 'See you later', 'No new list. Your time stops now.');
+    scNext(p, h.id + ' is finished, ' + min + ' min. ', '');
+  }
+
+  // ----- một lần quét. Trả Promise vì mã trên tờ BigSeller phải tra ra tên list -----
+  function scFindList(text, again) {
+    if (scL[text]) return Promise.resolve({ id: text });
+    if (/^SL\d{8,}$/.test(text)) {
+      for (var k in scL) if (scL[k].sl === text) return Promise.resolve({ id: k, sl: text });
+      var n = psNameOf(text, []); if (n) return Promise.resolve({ id: n, sl: text });
+      return mpPostRetry(PS.SL_URL, 'packingListNo=' + encodeURIComponent(text), true).then(function (j) {
+        var a = (j && j.data) || []; if (!Array.isArray(a)) a = a.rows || a.list || a.orderList || [];
+        if (!a.length) throw new Error('BigSeller does not know this list. Scan again.');
+        function name() { return psNameOf(text, a.map(function (x) { return x.trackingNo; })); }
+        var id = name(); if (id) return { id: id, sl: text };
+        return scFresh(true).then(function () { id = name(); if (id) return { id: id, sl: text }; throw new Error('This list is not in the Pickup file yet. Ask the admin.'); });
+      });
+    }
+    return Promise.resolve().then(function () { return { id: psPick({ text: text }) }; }).catch(function (e) {
+      if (e.ask || again) throw e;
+      return scFresh(true).then(function () { return scFindList(text, true); });
+    });
+  }
+  function scFresh(now) {      // đọc lại file Pickup (tên packer admin vừa điền). Không đọc khi có người đang dùng khung Summary list
+    if (!slConn() || slBusy || slWait || slPlan || slQ('link').value.trim() || (!now && scNow() - (slData.at || 0) < SL.STALE_MS)) return Promise.resolve(false);
+    return slLoad();
+  }
+  function scScan(raw) {
+    scQueue = scQueue.then(function () { return scStep(String(raw || '').trim().toUpperCase()); }).catch(function (e) { console.error('[Scan station]', e); scSay('no', 'Problem', 'Scan again', e.message); scDraw(); });
+    return scQueue;
+  }
+  function scStep(c) {
+    if (!c) return null;
+    var now = scNow(), ask = scAsk;
+    if (c === scLast[0] && now - scLast[1] < SC.TWICE_MS) return null;      // máy quét đọc hai lần liền
+    scLast = [c, now]; if (now > scUntil) { scRest(); ask = ''; }
+    scUntil = now + SC.WHO_MS; scAsk = '';
+    var before = scSnap(), p = scPerson(c), a = SC.AREA_RE.exec(c) || (scPut && /^([1-9])$/.exec(c));
+    if (p && p.r === 'picker') { scDone = false; scPicker(p, ask); return scEnd(before); }
+    if (p) { scPacker(p, ask); return scEnd(before); }
+    if (c === 'DONE') { scRest(); scDone = true; scSay('', 'Lunch or going home', 'Now scan your badge', 'Your list closes and you get no new one.'); return scEnd(before); }
+    scDone = false;
+    if (a) { scArea(+a[1]); return scEnd(before); }
+    if (/^PRINTER-/.test(c)) { scSay('', c, 'Scan your badge', 'The station chooses the printer.'); return scEnd(before); }
+    scSay('', c, 'Checking…', ''); scDraw();
+    return scFindList(c).then(function (x) { scList(x.id, x.sl); return scEnd(before); }, function (e) {
+      scSay('no', c.slice(0, 30), e.ask ? 'Which list?' : 'I do not know this code', e.ask ? '' : e.message, { pick: e.ask ? e.ask.map(function (o) { return o[1].text; }) : null }); return scEnd(before);
+    });
+  }
+  function scSnap() { return JSON.stringify([scL, scMeta]); }
+  // Lưu xong mới in: máy có tắt giữa chừng thì tem đã ra luôn có list đi kèm.
+  function scEnd(before, quiet) {
+    var changed = scSnap() !== before, id = scM && scM.print, slot = scM && scM.slot;
+    if (changed) { scUndo.push(before); scUndo = scUndo.slice(-20); }
+    if (changed) { var old = JSON.parse(before)[0]; for (var k in scL) if (!old[k] || JSON.stringify(old[k]) !== JSON.stringify(scL[k])) scL[k].t = scNow(); }
+    if (scM) scM.print = '';
+    if (!quiet) scBox.scrollTop = 0;      // đang mở phần Admin bên dưới thì người quét vẫn thấy câu trả lời
+    scDraw();
+    return (changed ? scSave() : Promise.resolve(true)).then(function () {
+      if (id && slot >= 0) psAdd(scL[id].sl || id, null, psSlots()[slot]);
+      scDraw(); scFresh();
+    });
+  }
+  function scDo(fn) { scQueue = scQueue.then(function () { var b = scSnap(); fn(); return scEnd(b, true); }).catch(function (e) { console.error('[Scan station]', e); }); return scQueue; }
+  function scBack() {
+    if (!scUndo.length) return;
+    scQueue = scQueue.then(function () {
+      var x = JSON.parse(scUndo.pop()), was = scL, now = {}, k;
+      for (k in x[0]) { now[k] = x[0][k]; if (was[k]) now[k].w = was[k].w; now[k].t = scNow(); }      // phần đã ghi vào Sheet vẫn nhớ, để lần ghi sau sửa lại đúng ô đó
+      for (k in was) if (!now[k] && Object.keys(was[k].w || {}).length) { now[k] = { id: k, st: 'void', bx: 1, w: was[k].w, t: scNow(), ps: was[k].ps }; }
+      for (k in was) if (was[k].st === 'pack' && (!now[k] || now[k].st !== 'pack')) psJobs = psJobs.filter(function (j) { return !(j.state === 'wait' && (j.text === k || j.text === was[k].sl)); });
+      scL = now; var full = scMeta; scMeta = scFix(x[1]); scMeta.conn = full.conn; scMeta.names = full.names; scMeta.open = full.open; scRest();
+      scSay('', 'Admin', 'Last step taken back', 'If stickers came out, throw them away.'); psDraw(); scDraw(); return scSave().then(scDraw);
+    });
+  }
+  // Trên sticker tiêu đề: khu để thùng, picker, packer theo lần quét.
+  function scTitle(name) {
+    var l = scOn && scL[name]; if (!l || l.st !== 'pack') return null;
+    return { zone: l.at ? 'YOUR TABLE' : l.spot ? 'AREA ' + l.spot : '', picker: l.pk, packer: l.pa };
+  }
+
+  // ----- nơi ghi: tab PACKER của file Pickup, qua một Web app riêng. Đổi nơi lưu sau này thì chỉ thay phần này -----
+  //   Cột: G packer, H picker, I giờ nhận list, J giờ nhặt xong, L giờ đóng xong, M khu. S = giờ đưa sticker (bảng chưa có cột, Web app bỏ qua nếu chưa bật).
+  //   Mỗi ô gửi kèm giá trị trạm đã ghi lần trước: Web app chỉ ghi vào ô trống hoặc ô còn đúng giá trị đó, không bao giờ đè lên chữ của admin.
+  function scWant(l) {
+    var o = {}, st = { pick: 1, ready: 2, pack: 3, done: 4 }[l.st] || 0;
+    function day(t) { var d = new Date(t); return Math.round((d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()) / 86400 * 1e8) / 1e8; }
+    if (st >= 1) { o.H = l.pk; o.I = day(l.ps); }
+    if (st >= 2) { if (!l.pu) o.J = day(l.pe); if (l.spot) o.M = l.spot; }
+    if (st >= 3) { o.G = l.pa; o.S = day(l.as); }
+    if (st >= 4 && !l.nu) o.L = day(l.ae);
+    return o;
+  }
+  function scDiff(l) {
+    var a = scWant(l), w = l.w || {}, o = {}, n = 0, k;
+    for (k in a) if (a[k] !== w[k]) { o[k] = [a[k], w[k] === undefined ? '' : w[k]]; n++; }
+    for (k in w) if (a[k] === undefined && w[k] !== '') { o[k] = ['', w[k]]; n++; }
+    return n ? o : null;
+  }
+  function scWrite() {
+    if (!scOn || !scMeta.conn || scWriting) return Promise.resolve();
+    var now = scNow(), a = scAll().filter(function (l) { return now - (l.t || 0) > SC.SETTLE_MS && now > (l.nx || 0) && scDiff(l); }).slice(0, SC.BATCH);
+    if (!a.length) return Promise.resolve();
+    scWriting = true;
+    var sent = {}; a.forEach(function (l) { sent[l.id] = scDiff(l); });
+    var stop = new AbortController(), tm = setTimeout(function () { stop.abort(); }, SL.READ_MAX_MS), c = SL.CONN_RE.exec(scMeta.conn);
+    return fetch(c[1], { signal: stop.signal, method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ key: c[2], write: sent }) })
+      .then(function (r) { return r.text(); }).then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { throw new Error('Google is busy'); } if (!j.ok) throw new Error(j.error || 'unknown error'); return j.done || {}; })
+      .then(function (done) {
+        Object.keys(sent).forEach(function (id) {
+          var l = scL[id], r = done[id]; if (!l) return;
+          if (!r || r.error) { l.err = (r && r.error) || 'no answer'; l.tr = (l.tr || 0) + 1; l.nx = scNow() + Math.min(30, l.tr * 2) * 60000; return; }
+          l.err = ''; l.tr = 0; l.w = l.w || {}; var kept = [];
+          Object.keys(sent[id]).forEach(function (k) { if (sent[id][k][0] === '') delete l.w[k]; else l.w[k] = sent[id][k][0]; if (r[k] && r[k] !== 'ok') kept.push(k + ': ' + r[k]); });
+          l.kept = kept.join(', '); if (l.st === 'void') delete scL[id];
+        });
+        scNote = '';
+      }).catch(function (e) { scNote = e.name === 'AbortError' ? 'Google is too slow' : e.message; })
+      .then(function () { clearTimeout(tm); scWriting = false; return scSave(); }).then(scDraw);
+  }
+
+  // ----- vẽ -----
+  var SC_CSS = '[data-bssg="sc"]{position:fixed;inset:0;z-index:2147483602;background:#eceef1;color:#111;overflow:auto;font:16px/1.4 "Segoe UI",Roboto,Arial,sans-serif;padding:12px 18px 40px;box-sizing:border-box}' +
+    '[data-bssg="sc"] *{box-sizing:border-box}[data-bssg="sc"] button{font:600 15px "Segoe UI",Roboto,Arial,sans-serif;min-height:38px;padding:0 13px;border:1px solid #b6bcc6;border-radius:8px;background:#fff;color:#111;cursor:pointer}[data-bssg="sc"] button:disabled{opacity:.45}' +
+    '.phsc-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.phsc-scr{border:4px solid #6d28d9;border-radius:14px;background:#fff;padding:14px;margin-top:10px}.phsc-m{border-radius:12px;padding:18px 24px;min-height:230px;background:#eff6ff;border-left:12px solid #1d4ed8}' +
+    '.phsc-m.ok{background:#f0fdf4;border-color:#15803d}.phsc-m.no{background:#fef2f2;border-color:#dc2626}.phsc-m.ask{background:#fffbeb;border-color:#d97706}.phsc-w{font-size:26px;font-weight:700}.phsc-b{font-size:clamp(34px,5.4vw,80px);font-weight:800;line-height:1.06;margin:6px 0 10px;letter-spacing:-.02em;overflow-wrap:anywhere}.phsc-s{font-size:22px}' +
+    '.phsc-tag{display:inline-block;background:#111;color:#fff;font-weight:700;font-size:18px;border-radius:6px;padding:2px 10px;margin-top:6px}.phsc-c{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}[data-bssg="sc"] .phsc-c button,.phsc-c span{font-size:19px;font-weight:700;min-height:48px;padding:9px 14px;border:2px solid #111;border-radius:8px;background:#fff}[data-bssg="sc"] .phsc-c button.off{border-style:dashed;color:#555;background:#eceef1}[data-bssg="sc"] .phsc-c button.red{background:#dc2626;color:#fff;border-color:#dc2626}' +
+    '.phsc-in{width:100%;font:700 26px "Segoe UI",Roboto,Arial,sans-serif;text-align:center;border:4px solid #111;border-radius:10px;min-height:64px;margin:12px 0;color:#111;outline:none}.phsc-p{display:flex;gap:12px}.phsc-p>div{flex:1 1 0;min-width:0;border:4px solid;border-radius:12px;padding:8px;min-height:104px}.phsc-h{color:#fff;border-radius:6px;text-align:center;font-weight:700;padding:3px}.phsc-h b{font-size:28px;margin-left:8px;vertical-align:-3px}' +
+    '.phsc-j{border-left:6px solid;padding:6px 9px;margin-top:6px;border-radius:4px}.phsc-a{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:10px}.phsc-a>div{background:#fff;border-radius:10px;padding:8px 10px;border:2px solid #fff}.phsc-a>div.f{border-color:#dc2626}.phsc-a input{width:58px;font:inherit;padding:3px}.phsc-a i{display:block;height:8px;border-radius:4px;background:#e5e7eb;overflow:hidden;margin:4px 0}.phsc-a u{display:block;height:8px;background:#6d28d9}' +
+    '.phsc-t{border-collapse:collapse;width:100%;font-size:15px;font-variant-numeric:tabular-nums}.phsc-t td,.phsc-t th{text-align:left;padding:6px 12px 6px 0;white-space:nowrap;border-top:1px solid #d4d7dc}.phsc-t select{font:inherit;max-width:170px;padding:3px}.phsc-x{background:#dc2626;color:#fff;font-weight:700;font-size:18px;padding:8px 14px;border-radius:8px;margin-top:8px}.phsc-box{background:#fff;border-radius:12px;padding:14px;margin-top:12px}';
+  function scDraw() {
+    if (!scIsOpen() || !scMeta) return;
+    var m = scM, e = escapeHtml, h = '<div class="phsc-w">' + e(m.w) + '</div>' + (m.tag ? '<span class="phsc-tag">' + e(m.tag) + '</span>' : '') + '<div class="phsc-b">' + m.b.map(e).join('<br>') + '</div><div class="phsc-s">' + e(m.s || '') + '</div>';
+    if (m.chips) {
+      var back = m.chips === 'back', a = back ? (scPut || []).map(function (x) { return scL[x]; }).filter(Boolean) : scWho ? scMine(scWho.k) : [];
+      h += '<div class="phsc-c">' + a.map(function (l) {
+        if (!back) return '<span>' + e(scNo(l.id) + ': ' + (scAp(l) ? 'give to ' + scAp(l) : 'Area ' + (l.dest || scBest()))) + '</span>';
+        if (l.st !== 'ready' && l.st !== 'pick') return '';
+        var on = l.st === 'ready';
+        return '<button type="button" data-a="flip" data-id="' + e(l.id) + '" class="' + (on ? l.red && l.hand ? 'red' : '' : 'off') + '">' + (on ? '✓ ' : '') + e(scNo(l.id) + ': ' + (on ? l.hand ? 'to ' + l.hand : 'Area ' + l.spot : 'not finished')) + '</button>' + (on ? '<button type="button" data-a="box" data-id="' + e(l.id) + '">' + scS(l.bx, 'box') + '</button>' : '');
+      }).join('') + '</div>';
+    }
+    if (m.other) h += '<div class="phsc-c"><button type="button" data-a="other" data-id="' + e(m.other) + '">No, give me another list</button></div>';
+    if (m.pick) h += '<div class="phsc-c">' + m.pick.map(function (x) { return '<button type="button" data-a="scan" data-id="' + e(x) + '">' + e(x) + '</button>'; }).join('') + '</div>';
+    var box = scQ('msg'); box.className = 'phsc-m ' + m.k; if (box.__h !== h) { box.innerHTML = h; box.__h = h; }
+    scQ('bad').textContent = scBad; scQ('bad').style.display = scBad ? 'block' : 'none';
+    var wait = scMeta.conn ? scAll().filter(scDiff) : [], err = wait.filter(function (l) { return l.err; });
+    scQ('sheet').textContent = !scMeta.conn ? 'PACKER tab: filled in by the admins' : scNote ? 'PACKER tab: ' + scNote + '. ' + scS(wait.length, 'list') + ' not written yet, trying again' : err.length ? 'PACKER tab: ' + scS(err.length, 'list') + ' not written: ' + err[0].id + ', ' + err[0].err : wait.length ? 'PACKER tab: writing ' + scS(wait.length, 'list') : 'PACKER tab: up to date';
+    scQ('sheet').style.color = scNote || err.length ? '#dc2626' : '#555';
+    scPrinters(); scAdmin();
+  }
+  function scPrinters() {
+    if (!scIsOpen()) return;
+    var C = { wait: ['#475569', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#15803d', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] }, box = scQ('pr'), n = 0;
+    box.innerHTML = '';
+    psSlots().forEach(function (name, i) {
+      if (!name) return; n++;
+      var d = mpEl('div', 'border-color:' + PS.COLORS[i] + (scM.slot === i ? ';box-shadow:0 0 0 5px #fde047' : ''), '<div class="phsc-h" style="background:' + PS.COLORS[i] + '">PRINTER<b>' + (i + 1) + '</b></div>');
+      psJobs.filter(function (j) { return j.printer === name; }).slice(0, 3).forEach(function (j) {
+        var c = C[j.state], l = scL[j.name] || scL[j.text] || scAll().filter(function (x) { return x.sl && x.sl === j.text; })[0] || {}, x = mpEl('div', 'border-color:' + c[0] + ';background:' + c[1], '<b style="font-size:19px">' + (j.state === 'ok' ? '✓ ' : j.state === 'stop' ? 'STOP ' : '') + escapeHtml(l.id || j.name || j.text) + '</b>' + (l.pa ? ' ' + escapeHtml(l.pa) : '') + '<div style="color:' + c[0] + ';font-weight:600">' + escapeHtml(j.msg) + '</div>');
+        x.className = 'phsc-j'; x.setAttribute('data-sc-job', j.state);
+        if (j.state === 'stop') {
+          if (j.ask) j.ask.forEach(function (a) { var b = mpButton(a[0], true); b.style.cssText = 'margin:6px 6px 0 0;background:#dc2626;color:#fff;border-color:#dc2626'; b.addEventListener('click', function () { psAnswer(j, a); }); x.appendChild(b); });
+          else { var t = mpButton('Try again'); t.style.cssText = 'margin:6px 6px 0 0'; t.addEventListener('click', function () { psAnswer(j, ['', {}]); }); x.appendChild(t); }
+        }
+        d.appendChild(x);
+      });
+      box.appendChild(d);
+    });
+    if (!n) box.innerHTML = '<div style="border-color:#dc2626;color:#dc2626;font-weight:700">No sticker printer is set up on this computer. Lists are still given, but the admin prints the stickers. To set up: Close, then Print sticker, Set up printers.</div>';
+  }
+  function scAdmin() {
+    if (!scQ('admin').open) return;
+    var act = document.activeElement; if (act && act !== document.body && scQ('admin').contains(act) && /^(INPUT|SELECT)$/.test(act.tagName)) return;      // admin đang gõ thì không vẽ đè
+    var e = escapeHtml, h = '', i;
+    for (i = 1; i <= SC.AREAS; i++) {
+      var a = scIn(i), d = scDue(i), v = scLevel(i), cap = scMeta.cap[i - 1];
+      h += '<div class="' + (v ? 'f' : '') + '"><b>Area ' + i + '</b>' + (v ? ' ' + (v === 2 ? 'closed' : 'full') : '') + '<i><u style="width:' + Math.min(100, a / cap * 100) + '%"></u></i>' + scS(a, 'box') + (d ? ', ' + d + ' coming' : '') +
+        '<br><label>Most <input type="number" min="1" max="99" data-cap="' + i + '" value="' + cap + '"></label><br><label>Other boxes <input type="number" min="0" max="99" data-old="' + i + '" value="' + scMeta.old[i - 1] + '"></label><br><button type="button" data-a="full" data-id="' + i + '">' + (v === 2 ? 'Open again' : 'Mark full') + '</button></div>';
+    }
+    scQ('areas').innerHTML = h;
+    var rows = scAll().filter(function (l) { return l.st !== 'void' && (l.st !== 'done' || scNow() - (l.ae || l.as) < 864e5); }).sort(function (a, b) { return (a.st === 'done') - (b.st === 'done') || b.ps - a.ps; }), who = scDir().packer;
+    var names = Object.keys(who).map(function (k) { return who[k][0]; }).sort(), FIX = { pick: [['tray', 'Not taken (back to tray)'], ['ready', 'Picked now']], ready: [['tray', 'Not taken (back to tray)'], ['pick', 'Not picked yet']], pack: [['ready', 'Not taken (back to area)'], ['done', 'Packed now']], done: [['pack', 'Not packed yet']] };
+    scQ('table').innerHTML = '<tr>' + ['List', 'Orders', 'Picker', 'Start', 'Finish', 'Place', 'Packer', 'Start', 'Finish', 'Orders per hour', 'Why', 'Fix'].map(function (x) { return '<th>' + x + '</th>'; }).join('') + '</tr>' + rows.slice(0, 150).map(function (l) {
+      var ap = scAp(l), pk = l.st === 'pick' || l.st === 'ready' ? '<select data-set="' + e(l.id) + '"><option value="">Station chooses</option>' + (ap && names.indexOf(ap) < 0 ? [ap] : []).concat(names).map(function (n) { return '<option' + (n === ap ? ' selected' : '') + '>' + e(n) + '</option>'; }).join('') + '</select>' : e(l.pa);
+      return '<tr>' + [e(l.id) + (l.kept ? ' <span title="' + e(l.kept) + '">(sheet differs)</span>' : ''), l.o, e(l.pk), scTime(l.ps), l.pe ? scTime(l.pe) + (l.pu ? ' ?' : '') : '', l.st === 'pick' ? (ap ? '' : 'to Area ' + (l.dest || scBest())) : e(scPlace(l)), pk, scTime(l.as), l.ae ? scTime(l.ae) : l.nu ? 'unknown' : '', l.ae ? Math.round(l.o / Math.max(1, (l.ae - l.as) / 60000) * 60) + (l.fast ? ', check' : '') : '', e(l.why || ''),
+        '<select data-fix="' + e(l.id) + '"><option value="">Fix…</option>' + FIX[l.st].map(function (f) { return '<option value="' + f[0] + '">' + f[1] + '</option>'; }).join('') + '</select>'].map(function (x) { return '<td>' + x + '</td>'; }).join('') + '</tr>';
+    }).join('');
+    scQ('undo').disabled = !scUndo.length;
+  }
+  function scRepair(id, to) {
+    var l = scL[id]; if (!l) return;
+    if (to === 'tray') { if (Object.keys(l.w || {}).length) scL[id] = { id: id, st: 'void', bx: 1, ps: l.ps, w: l.w }; else delete scL[id]; }
+    else if (to === 'pick') { l.st = 'pick'; l.pe = 0; l.spot = 0; l.hand = ''; l.open = 1; if (!scAp(l) && !l.dest) l.dest = scBest(); }
+    else if (to === 'ready' && l.st === 'pick') scClose(l);
+    else if (to === 'ready') { l.st = 'ready'; l.pa = l.why = ''; l.as = 0; l.at = 0; l.set = ''; if (!l.hand && !l.spot) l.spot = l.dest || scBest(); }
+    else if (to === 'done') { l.st = 'done'; l.ae = scNow(); }
+    else if (to === 'pack') { l.st = 'pack'; l.ae = 0; l.nu = 0; }
+    scRest(); scSay('', 'Admin', id + ' is changed', 'The next scan goes on from here.');
+  }
+  function scCsv() {
+    function q(v) { v = String(v === undefined || v === null ? '' : v); if (/^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }
+    function t(x) { if (!x) return ''; var d = new Date(x - new Date(x).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 19).replace('T', ' '); }
+    function gap(a, b) { return a && b ? Math.round((b - a) / 6000) / 10 : ''; }
+    return scGetAll().then(function (a) {
+      var head = ['List', 'Orders', 'Boxes', 'Picker', 'Pick start', 'Pick finish', 'Place', 'Packer', 'Stickers given', 'Pack finish', 'Pick minutes', 'Waiting minutes', 'Pack minutes', 'Why', 'Printer'];
+      return [head].concat(a.filter(function (l) { return l.st !== 'void'; }).sort(function (x, y) { return x.ps - y.ps; }).map(function (l) { var pe = l.pu ? 0 : l.pe; return [l.id, l.o, l.bx, l.pk, t(l.ps), t(pe), l.st === 'pick' ? '' : scPlace(l), l.pa, t(l.as), t(l.ae), gap(l.ps, pe), gap(pe, l.as), gap(l.as, l.ae), l.why, l.pr > 0 ? l.pr : '']; })).map(function (r) { return r.map(q).join(','); }).join('\r\n');
+    });
+  }
+
+  // ----- thẻ tên và tờ mã khu -----
+  function scCards(title, cards) {      // cards = [mã, dòng nhỏ, dòng to, màu]
+    return '<!doctype html><html><head><meta charset="utf-8"><title>' + title + '</title><style>@page{margin:10mm}body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#000;-webkit-print-color-adjust:exact;print-color-adjust:exact}.g{display:grid;grid-template-columns:1fr 1fr;gap:5mm}.c{border:1.2mm solid;border-radius:3mm;padding:4mm;height:52mm;box-sizing:border-box;display:flex;gap:4mm;align-items:center;break-inside:avoid;overflow:hidden}.c>div{min-width:0}.r{font-weight:700;font-size:5mm;color:#fff;border-radius:1.5mm;padding:.8mm 3mm;display:inline-block}.n{font-weight:700;line-height:1.1;margin-top:3mm;overflow-wrap:anywhere}</style></head><body><div class="g">' +
+      cards.map(function (c) { return '<div class="c" style="border-color:' + c[3] + '">' + qrSvg(c[0], 'width:36mm;height:36mm;flex:none') + '<div><span class="r" style="background:' + c[3] + '">' + escapeHtml(c[1]) + '</span><div class="n" style="font-size:' + (c[2].length < 2 ? 22 : c[2].length < 5 ? 14 : c[2].length < 13 ? 8 : c[2].length < 24 ? 6.4 : 5) + 'mm">' + escapeHtml(c[2]) + '</div></div></div>'; }).join('') + '</div></body></html>';
+  }
+  function scPaper(title, cards) {
+    var w = window.open('', '_blank'); if (!w) { scQ('smsg').textContent = 'The browser blocked the new page. Allow pop-ups for BigSeller, then try again.'; return; }
+    w.document.write(scCards(title, cards)); w.document.close(); w.focus(); setTimeout(function () { try { w.print(); } catch (e) {} }, 300);
+  }
+  function scBadges() {
+    var a = [].filter.call(scQ('names').querySelectorAll('input'), function (x) { return x.checked; }).map(function (x) { var r = x.getAttribute('data-r'), n = x.getAttribute('data-n'); return [r.toUpperCase() + '-' + scKey(n), r.toUpperCase(), n, r === 'picker' ? '#c2410c' : '#1d4ed8']; });
+    if (!a.length) { scQ('smsg').textContent = 'Tick the names first.'; return; }
+    scPaper('Badges', a);
+  }
+  function scAreas() {
+    var a = []; for (var i = 1; i <= SC.AREAS; i++) a.push(['AREA-' + i, 'AREA', String(i), '#6d28d9']);
+    scPaper('Areas', a.concat([['DONE', 'LUNCH / HOME', 'DONE', '#111111']]));
+  }
+  function scNames() {
+    var d = scDir(), on = {}; [].forEach.call(scQ('names').querySelectorAll('input:checked'), function (x) { on[x.id] = 1; });
+    scQ('names').innerHTML = ['picker', 'packer'].map(function (r) {
+      return '<div style="flex:1 1 260px"><b>' + (r === 'picker' ? 'Pickers' : 'Packers') + '</b> <button type="button" data-a="all" data-id="' + r + '">All</button><div style="max-height:260px;overflow:auto;margin-top:6px">' + Object.keys(d[r]).sort().map(function (k) {
+        var id = 'phsc-' + r + '-' + k; return '<label style="display:block"><input type="checkbox" id="' + id + '" data-r="' + r + '" data-n="' + escapeHtml(d[r][k][0]) + '"' + (on[id] ? ' checked' : '') + '> ' + escapeHtml(d[r][k][0]) + '</label>'; }).join('') + '</div></div>';
+    }).join('');
+  }
+
+  // ----- mở, đóng -----
+  function scStart() {      // mỗi máy chỉ một tab làm trạm
+    if (scOn) return Promise.resolve(true);
+    var got = navigator.locks ? new Promise(function (ok) { navigator.locks.request(SC.LOCK, { ifAvailable: true }, function (k) { if (!k) { ok(false); return; } ok(true); return new Promise(function (r) { scFree = r; }); }); }) : Promise.resolve(true);
+    return got.then(function (ok) { if (!ok) return false; return scLoad().then(function () { scOn = true; return true; }, function (e) { if (scFree) scFree(); throw e; }); });
+  }
+  function scShow() {
+    return scStart().then(function (ok) {
+      if (!ok) { alert2('The scan station is already open in another tab of this computer.'); return; }
+      scBox.style.display = 'block'; [mpBox, slBox, psBox, ltBox].forEach(function (b) { if (b) b.style.display = 'none'; });
+      if (!scM) scHello();
+      scMeta.open = 1; scSave(); scDraw(); scFocus(); psLoadPrinters().then(scDraw); scFresh();
+    }).catch(function (e) { console.error('[Scan station]', e); alert2('The scan station cannot start on this computer: ' + (e && e.message)); });
+    function alert2(t) { var d = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483603;background:#dc2626;color:#fff;font:700 16px ' + FONT + ';padding:12px 16px;border-radius:8px', escapeHtml(t)); document.body.appendChild(d); setTimeout(function () { d.remove(); }, 8000); }
+  }
+  function scHide() { scBox.style.display = 'none'; scMeta.open = 0; scRest(); scHello(); scSave(); }
+  function scFocus() { if (scIsOpen() && !scQ('setup').open) scQ('in').focus({ preventScroll: true }); scLook(); }
+  function scLook() { var i = scQ('in'), on = document.activeElement === i && document.hasFocus(); i.placeholder = on ? 'SCAN NOW' : 'Click here, then scan'; i.style.background = on ? '#fef08a' : '#fecaca'; }
+  function scBuild() {
+    if (scBox) return;
+    var st = document.createElement('style'); st.textContent = SC_CSS; document.head.appendChild(st);
+    scBtn = mpEl('div', 'position:fixed;left:432px;bottom:14px;z-index:2147483600;background:#111;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Scan station');
+    scBtn.setAttribute('data-bssg', 'sc-btn'); scBtn.title = 'Pickers and packers scan their badge here. Use it on ONE computer only.';
+    scBox = mpEl('div'); scBox.setAttribute('data-bssg', 'sc'); scBox.style.display = 'none';
+    scBox.innerHTML = '<div class="phsc-bar" style="justify-content:space-between"><div><b style="font-size:24px">Scan station</b> <span data-sc="sheet" style="margin-left:10px;font-size:14px"></span></div><div class="phsc-bar"><b data-sc="clock" style="font-size:24px"></b><button type="button" data-a="close">Close</button></div></div>' +
+      '<div class="phsc-x" data-sc="bad" style="display:none"></div><div class="phsc-scr"><div data-sc="msg" class="phsc-m" role="status"></div><input class="phsc-in" data-sc="in" autocomplete="off" aria-label="Scan or type a code"><div class="phsc-p" data-sc="pr"></div></div>' +
+      '<details class="phsc-box" data-sc="admin"><summary style="cursor:pointer;font-weight:700">Admin: areas and lists</summary><div class="phsc-a" data-sc="areas"></div><p style="margin:10px 0;color:#555">New boxes go to the area with the fewest boxes. "Other boxes" are boxes that did not come through this station.</p><div class="phsc-bar"><button type="button" data-sc="undo" data-a="undo">Undo last step</button><button type="button" data-a="csv">Save all times (CSV)</button></div><div style="overflow-x:auto;margin-top:10px"><table class="phsc-t" data-sc="table"></table></div></details>' +
+      '<details class="phsc-box" data-sc="setup"><summary style="cursor:pointer;font-weight:700">Set up: badges, area codes, PACKER tab</summary><div class="phsc-bar" style="margin-top:10px"><button type="button" data-a="areasheet">Print area codes</button><button type="button" data-a="badges">Print badges of ticked names</button></div><div data-sc="names" style="display:flex;flex-wrap:wrap;gap:20px;margin-top:12px"></div>' +
+      '<div class="phsc-bar" style="margin-top:10px">New person: <input data-sc="newname" style="font:inherit;padding:6px" placeholder="Name as in the Setting tab"><button type="button" data-a="add" data-id="picker">Add picker</button><button type="button" data-a="add" data-id="packer">Add packer</button></div>' +
+      '<div class="phsc-bar" style="margin-top:14px">Write names, times and areas to the PACKER tab: <input data-sc="conn" type="password" autocomplete="off" style="font:inherit;padding:6px;width:320px" placeholder="Paste the station code"><button type="button" data-a="conn">Save</button><button type="button" data-a="noconn">Stop writing</button></div><p data-sc="smsg" style="font-weight:700;color:#b45309"></p><p style="color:#555">Use the station on ONE computer only. v' + VERSION + '</p></details>';
+    document.body.appendChild(scBtn); document.body.appendChild(scBox); scHello();
+    scBtn.addEventListener('click', scShow);
+    var inp = scQ('in');
+    inp.addEventListener('keydown', function (ev) { ev.stopPropagation(); if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; scScan(t); });
+    inp.addEventListener('focus', scLook); inp.addEventListener('blur', scLook);
+    // Bấm ra ngoài rồi quét: chữ vẫn vào ô quét, không rơi xuống trang BigSeller bên dưới.
+    window.addEventListener('keydown', function (ev) {
+      if (!scIsOpen() || /^(INPUT|TEXTAREA|SELECT)$/.test(ev.target.tagName) && scBox.contains(ev.target) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (ev.key.length === 1) { ev.preventDefault(); ev.stopPropagation(); inp.focus(); inp.value += ev.key; } else if (ev.key === 'Enter' && inp.value) { ev.preventDefault(); ev.stopPropagation(); var t = inp.value; inp.value = ''; inp.focus(); scScan(t); }
+    }, true);
+    scBox.addEventListener('click', function (ev) {
+      var b = ev.target.closest('button'), a = b && b.getAttribute('data-a'), id = b && b.getAttribute('data-id');
+      scUntil = Math.max(scUntil, scNow() + SC.WHO_MS / 2);
+      if (a === 'close') { scHide(); return; }
+      if (a === 'flip') scDo(function () { var l = scL[id]; if (!l) return; if (l.st === 'ready') { l.st = 'pick'; l.pe = 0; l.spot = 0; l.hand = ''; l.open = 1; } else if (l.st === 'pick') scClose(l); });
+      if (a === 'box') scDo(function () { scL[id].bx = scL[id].bx % 6 + 1; });
+      if (a === 'other') scDo(function () { scAsk = ''; scNext(scPerson(id), 'Hi ', '', true); });
+      if (a === 'scan') scScan(id);
+      if (a === 'full') scDo(function () { var i = scMeta.full.indexOf(+id); if (i >= 0) scMeta.full.splice(i, 1); else scMeta.full.push(+id); });
+      if (a === 'undo') scBack();
+      if (a === 'csv') scCsv().then(function (t) { var x = document.createElement('a'); x.href = URL.createObjectURL(new Blob(['\ufeff' + t], { type: 'text/csv' })); x.download = 'station-times-' + psNow().slice(0, 10) + '.csv'; x.click(); });
+      if (a === 'areasheet') scAreas();
+      if (a === 'badges') scBadges();
+      if (a === 'all') [].forEach.call(scQ('names').querySelectorAll('[data-r="' + id + '"]'), function (x) { x.checked = true; });
+      if (a === 'add') { var n = scQ('newname').value.replace(/\s+/g, ' ').trim(); if (scKey(n)) { scMeta.names.push([id, n]); scPeople = null; scQ('newname').value = ''; scNames(); scSave(); scQ('smsg').textContent = n + ' is added. Tick the name and print the badge.'; } }
+      if (a === 'conn') { var c = scQ('conn').value.trim(); if (!SL.CONN_RE.test(c)) { scQ('smsg').textContent = 'Wrong code. Copy the whole code.'; return; } scMeta.conn = c; scQ('conn').value = ''; scQ('smsg').textContent = 'Saved. The station writes to the PACKER tab now.'; scSave().then(scDraw); }
+      if (a === 'noconn') { delete scMeta.conn; scNote = ''; scQ('smsg').textContent = 'The station does not write to the PACKER tab.'; scSave().then(scDraw); }
+      if (!/^(INPUT|SELECT|SUMMARY|LABEL|OPTION)$/.test(ev.target.tagName)) scFocus();
+    });
+    scBox.addEventListener('change', function (ev) {
+      var t = ev.target, v = t.value, set = t.getAttribute('data-set'), fix = t.getAttribute('data-fix'), cap = t.getAttribute('data-cap'), old = t.getAttribute('data-old');
+      if (!set && !fix && !cap && !old) return;
+      t.blur();
+      scDo(function () { if (set) scL[set].set = v; else if (fix) scRepair(fix, v); else if (cap) scMeta.cap[cap - 1] = Math.max(1, Math.min(99, Math.round(+v) || SC.CAP)); else scMeta.old[old - 1] = Math.max(0, Math.min(99, Math.round(+v) || 0)); }).then(scFocus);
+    });
+    scQ('admin').addEventListener('toggle', scDraw); scQ('setup').addEventListener('toggle', function () { if (this.open) scNames(); scLook(); });
+    setInterval(function () {
+      if (!scIsOpen()) return;
+      scQ('clock').textContent = scTime(scNow());
+      if (scUntil && scNow() > scUntil) { scUntil = 0; scRest(); scHello(); scDraw(); }      // người sau không dùng nhầm thẻ người trước
+      if (document.activeElement === document.body || !document.activeElement) scFocus(); else scLook();
+      if (scNow() - lastInput < SC.BUSY_MS && scNow() - scRead > SC.READ_MS) { scRead = scNow(); scFresh().then(scDraw); }
+    }, 1000);
+    setInterval(scWrite, SC.WRITE_EVERY_MS);
+    // Trang tự F5 để lên bản mới: đang mở trạm thì mở lại đúng trạm. Máy chưa từng mở thì không tạo gì.
+    (indexedDB.databases ? indexedDB.databases() : Promise.resolve([{ name: SC.DB }])).then(function (a) {
+      if (!a.some(function (d) { return d.name === SC.DB; })) return null;
+      return scOpenDb().then(function (d) { scDb = d; return scGetMeta(); }).then(function (m) { if (m && m.open) return scShow(); });
+    }).catch(function (e) { console.error('[Scan station]', e); });
   }
 
   // ===== 5.0: CHIA LIST + GIAO LIST NGAY TRÊN BIGSELLER (bản thử, mặc định ẨN) =====
@@ -2326,7 +2865,7 @@
     if (ltBox) { ltBox.remove(); ltBtn.remove(); ltBox = ltBtn = null; }
     if (!/^[A-Z]$/.test(ltPc)) return;
     try { ltTracks = (sessionStorage.getItem(LT.TRACK_KEY) || '').split('\n').filter(Boolean); } catch (e) {}
-    ltBtn = mpEl('div', 'position:fixed;left:432px;bottom:14px;z-index:2147483600;background:#7c2d12;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Lists (test)');
+    ltBtn = mpEl('div', 'position:fixed;left:552px;bottom:14px;z-index:2147483600;background:#7c2d12;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Lists (test)');
     ltBtn.setAttribute('data-bssg', 'lt-btn');
     ltBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:480px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #7c2d12;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
     ltBox.setAttribute('data-bssg', 'lt-box');
@@ -2360,6 +2899,7 @@
     try { slBuild(); upLink(slBox); slFromLink(); window.addEventListener('hashchange', slFromLink); } catch (e) { console.error('[Sort Guard] Summary list', e); }
     try { stFlag(); slStickBtn(); window.addEventListener('hashchange', function () { stFlag(); slStickBtn(); }); } catch (e) { console.error('[Sort Guard] Stickers', e); }
     try { psBuild(); upLink(psBox); } catch (e) { console.error('[Sort Guard] Print sticker', e); }
+    try { scBuild(); } catch (e) { console.error('[Sort Guard] Scan station', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
   }
 
