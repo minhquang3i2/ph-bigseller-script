@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      4.1
+// @version      4.2
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '4.1';
+  var VERSION = '4.2';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -872,19 +872,30 @@
       }).then(function (ok) { slLoading = null; slQ('refresh').textContent = 'Refresh'; return ok; });
     return slLoading;
   }
-  // SL-1228-74 → ngày mới trước; cùng ngày: list LATE trước, rồi số tăng dần. Tháng 1 mới hơn tháng 12.
+  // 4.2: list HÔM NAY (đồng hồ máy) lên đầu, rồi tới ngày gần hôm nay nhất; trong cùng ngày theo số.
+  function slDay(name) {      // cách hôm nay mấy ngày (âm = đã qua), null = tên không có ngày; tên không ghi năm nên lấy năm gần nhất
+    var m = /-(\d{2})(\d{2})-/.exec(name); if (!m) return null;
+    var n = new Date(), t = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate()), best = null;
+    for (var y = -1; y <= 1; y++) { var d = Math.round((Date.UTC(n.getFullYear() + y, m[1] - 1, m[2]) - t) / 864e5); if (best === null || Math.abs(d) < Math.abs(best)) best = d; }
+    return best;
+  }
   function slOrder(names, lateLast) {
-    var info = {}, jan = false, dec = false;
-    for (var i = 0; i < names.length; i++) {
-      var m = /-(\d{2})(\d{2})-/.exec(names[i]), mo = m ? Number(m[1]) : 0;
-      info[names[i]] = { mo: mo, d: m ? Number(m[2]) : 0, late: /LATE/.test(names[i]) === !!lateLast ? 1 : 0 };
-      if (mo === 1) jan = true; if (mo === 12) dec = true;
-    }
-    function day(x) { return (jan && dec && x.mo < 6 ? x.mo + 12 : x.mo) * 100 + x.d; }
+    var info = {};
+    for (var i = 0; i < names.length; i++) { var d = slDay(names[i]); info[names[i]] = { d: d === null ? 9999 : d, late: /LATE/.test(names[i]) === !!lateLast ? 1 : 0 }; }
     return names.sort(function (a, b) {
       var x = info[a], y = info[b];
-      return day(y) - day(x) || x.late - y.late || a.localeCompare(b, 'en', { numeric: true });
+      return Math.abs(x.d) - Math.abs(y.d) || y.d - x.d || x.late - y.late || a.localeCompare(b, 'en', { numeric: true });
     });
+  }
+  // Ô tìm hiểu: 79 · late · late 1 · late1 · 1228-79 · SL-LATE-1228-01. Trả null nếu không phải kiểu này (khi đó tìm theo chữ).
+  function slAsk(q) {
+    var m = /^(?:SL\b[\s-]*)?(L(?:A(?:TE?)?)?)?[\s-]*(?:(\d{4})(?![\d])[\s-]*)?(\d+)?$/.exec(q);
+    return m ? { late: !!m[1], day: m[2] || '', no: m[3] ? m[3].replace(/^0+/, '') : '' } : null;
+  }
+  function slHit(name, q, ask) {
+    if (!ask) return name.indexOf(q) >= 0;
+    return (!ask.late || /LATE/.test(name)) && (!ask.day || name.indexOf('-' + ask.day + '-') >= 0) &&
+      (!ask.no || name.slice(name.lastIndexOf('-') + 1).replace(/^0+/, '') === ask.no);
   }
   function slLog() { try { return JSON.parse(localStorage.getItem(SL.LOG_KEY) || '[]') || []; } catch (e) { return []; } }
   function slLogAdd(rec) {
@@ -893,11 +904,12 @@
   }
   function slQ(k) { return slBox.querySelector('[data-sl="' + k + '"]'); }
   function slMsg(t, color) { var m = slQ('msg'); m.textContent = t; m.style.color = color || '#111'; }
-  function slFill() {
+  function slFill(fresh) {
     var sel = slQ('list'), keep = sel.value, names = Object.keys(slData.lists), done = {}, log = slLog(), find = slQ('find').value.trim().toUpperCase();
-    if (find) names = names.filter(function (x) { return /^\d+$/.test(find) ? x.slice(x.lastIndexOf('-') + 1).replace(/^0+/, '') === find.replace(/^0+/, '') : x.indexOf(find) >= 0; });
+    var ask = find ? slAsk(find) : null;
+    if (find) names = names.filter(function (x) { return slHit(x, find, ask); });
     for (var i = 0; i < log.length; i++) done[log[i].list] = log[i];
-    slOrder(names, /^\d+$/.test(find));      // gõ số trơn thì list thường đứng trước list LATE cùng số
+    slOrder(names, !!ask && !ask.late);      // gõ số trơn thì list thường đứng trước list LATE cùng số
     slQ('file').textContent = slData.file ? slData.file + ' · ' + new Date(slData.at).toTimeString().slice(0, 5) : '';
     sel.innerHTML = '';
     for (var n = 0; n < names.length; n++) {
@@ -906,13 +918,32 @@
       o.textContent = names[n] + ' (' + slData.lists[names[n]].length + ')' + (d ? '  ✓ opened ' + String(d.at).slice(5, 16).replace('T', ' ') : '');
       sel.appendChild(o);
     }
-    if (keep && names.indexOf(keep) >= 0) sel.value = keep;
+    if (!fresh && keep && names.indexOf(keep) >= 0) sel.value = keep;   // đang gõ tìm thì luôn lấy dòng đầu (list hôm nay)
+    if (fresh && ask && !ask.no && names.length) {      // gõ «late» / «1228»: chọn sẵn list chưa in đầu tiên của ngày đó
+      for (var f = 0; f < names.length && slDay(names[f]) === slDay(names[0]); f++) if (!done[names[f]]) { sel.value = names[f]; break; }
+    }
+    slHints(find ? names : [], done);
     slInfo();
+  }
+  // Gợi ý bấm được khi gõ mà có nhiều list trùng (late → LATE 01, 02…; 79 → 79 hôm nay, 79 hôm qua)
+  function slHints(names, done) {
+    var box = slQ('hints'); box.innerHTML = '';
+    if (names.length < 2) return;
+    names.slice(0, 12).forEach(function (n) {
+      var b = mpEl('button', 'font:600 13px ' + FONT + ';padding:5px 9px;margin:4px 5px 0 0;border-radius:6px;cursor:pointer;border:1px solid #94a3b8', escapeHtml(n.replace(/^SL-/, '')) + (done[n] ? ' ✓' : ''));
+      b.type = 'button'; b.setAttribute('data-name', n);
+      b.addEventListener('click', function () { slQ('list').value = n; slPlanClear(); slEdit = ''; slInfo(); });
+      box.appendChild(b);
+    });
+    if (names.length > 12) box.appendChild(mpEl('span', 'font-size:12px;color:#555', '+' + (names.length - 12) + ' more in the list below'));
   }
   function slInfo() {
     var name = slQ('list').value, who = slData.people[name] || {}, l = slData.lists[name];
     if (slEdit !== name) { slEdit = ''; slQ('picker').value = who.picker || ''; slQ('packer').value = who.packer || ''; }   // tên gõ tay thì giữ
     slQ('info').textContent = l ? l.length + ' orders · last: ' + l[l.length - 1] : (Object.keys(slData.lists).length ? 'List not found.' : '');
+    var off = l ? slDay(name) : 0, hs = slQ('hints').children;
+    slQ('day').textContent = off ? 'Not today: this list is for ' + /-(\d{4})-/.exec(name)[1].replace(/(..)(..)/, '$1/$2') + (off === -1 ? ' (yesterday)' : off === 1 ? ' (tomorrow)' : '') + '.' : '';
+    for (var h = 0; h < hs.length; h++) if (hs[h].tagName === 'BUTTON') { var on = hs[h].getAttribute('data-name') === name; hs[h].style.background = on ? '#0f766e' : '#fff'; hs[h].style.color = on ? '#fff' : '#111'; }
     slBtnState();
   }
   function slBtnState() {
@@ -1072,7 +1103,7 @@
           free();
           if (job.bad) slFill(); else slNext(job.name);
           if (job.bad) slMsg(job.name + ': STOP. ' + job.bad + '. Do not use this sheet. Print again.', '#dc2626');
-          else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.picker ? '' : '\nNo picker name in PACKER.'), job.picker ? '#16a34a' : '#b45309');
+          else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.gone ? '\n' + job.gone + ' not on the sheet (see the note on it).' : '') + (job.picker ? '' : '\nNo picker name in PACKER.'), job.picker && !job.gone ? '#16a34a' : '#b45309');
           if (job.auto && !job.bad) bgTimer(300, function () { try { w.focus(); w.print(); } catch (e2) { slMsg('Press Ctrl+P in the new tab to print ' + job.name + '.', '#b45309'); } });
         }
         if (job.bad && !doc.querySelector('[data-bssg="sl-stop"]') && doc.querySelector('[data-bssg="sl-stamp"]')) {
@@ -1136,7 +1167,10 @@
       p.name = name; p.at = Date.now(); p.total = orders.length; p.last = orders[orders.length - 1][0];
       p.picker = slQ('list').value === name ? slQ('picker').value.trim() : (slData.people[name] || {}).picker || '';
       p.packer = slQ('list').value === name ? slQ('packer').value.trim() : (slData.people[name] || {}).packer || '';
-      if (!p.lines.length && !p.done.length && p.todo.length) { slOpen(w, p, false); return; }
+      // 4.2 (28/12 «miễn in đúng, loại trừ cancelled là được»): chỉ vướng đơn đã huỷ thì bỏ các đơn đó, in luôn phần còn lại
+      // (tờ in ghi rõ mã đã bỏ). Khách mới xin huỷ, không tìm thấy, lệch hàng, đã giao… vẫn dừng để người dùng xem.
+      var gone = p.dead.filter(function (x) { return /^(Canceled|Voided)(, (Canceled|Voided))*$/.test(x[1]); }).length;
+      if (p.lines.length === gone && !p.done.length && p.todo.length) { slOpen(w, p, false); return; }
       w.close();
       slPlan = p; slReport(p);
     }).catch(function (e) {
@@ -1179,7 +1213,7 @@
     if (p.dead.length) notes.push('Not on this sheet: ' + p.dead.map(function (x) { return x[0] + ' (' + x[1] + ')'; }).join(', '));
     if (p.diff.length) notes.push('Products differ from the Pickup file: ' + p.diff.map(function (x) { return x[0]; }).join(', '));
     if (p.lines.length > p.dead.length + p.diff.length) notes.push.apply(notes, p.lines.slice(p.dead.length + p.diff.length));
-    var job = { name: p.name, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
+    var job = { name: p.name, gone: p.dead.length, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
       packages: ids.length, items: items, combo: combo, notes: notes, key: SL.KEY_PREFIX + Date.now() + '-phmp' };
     var v = ids.join(','), saved = false;
     // sessionStorage của tab in là đủ (thử thật 28/12) → không làm đầy thêm localStorage của BigSeller.
@@ -1220,9 +1254,10 @@
       '<div data-sl="connbox" style="display:none;background:#fef3c7;padding:8px;border-radius:6px">First time: open the install link from your manager, or paste it here.' +
       '<input data-sl="conn" type="password" autocomplete="off" style="' + inp + '"><span data-sl="connbtn"></span></div>' +
       '<div data-sl="main">' +
-      '<label style="display:block;font-weight:700">List number<input data-sl="find" autocomplete="off" placeholder="74" style="' + inp + ';font-size:22px;font-weight:700"></label>' +
-      '<select data-sl="list" style="' + inp + '"></select>' +
+      '<label style="display:block;font-weight:700">List number<input data-sl="find" autocomplete="off" placeholder="79 or late 1" style="' + inp + ';font-size:22px;font-weight:700"></label>' +
+      '<div data-sl="hints"></div><select data-sl="list" style="' + inp + '"></select>' +
       '<div data-sl="info" style="font-size:12px;color:#333;margin-top:2px"></div>' +
+      '<div data-sl="day" style="font-size:13px;font-weight:700;color:#b45309"></div>' +
       '<div style="display:flex;gap:8px;margin-top:4px"><label style="flex:1">Picker<input data-sl="picker" style="' + inp + '"></label>' +
       '<label style="flex:1">Packer<input data-sl="packer" style="' + inp + '"></label></div>' +
       '<div data-sl="btns"></div>' +
@@ -1251,7 +1286,7 @@
     slQ('picker').addEventListener('input', function () { slEdit = slQ('list').value; });
     slQ('packer').addEventListener('input', function () { slEdit = slQ('list').value; });
     slQ('connbtn').appendChild(bc); bc.addEventListener('click', slConnSet);
-    slQ('find').addEventListener('input', function () { slPlanClear(); slFill(); });
+    slQ('find').addEventListener('input', function () { slPlanClear(); slFill(true); });
     document.body.appendChild(slBtn);
     document.body.appendChild(slBox);
     slBtn.addEventListener('click', function () {

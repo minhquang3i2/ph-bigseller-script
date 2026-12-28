@@ -107,7 +107,8 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   await p2.fill('[data-sl="conn"]', 'abc'); await p2.click('[data-sl="connbtn"] button'); check('mã kết nối sai dạng → báo', /Wrong link/.test(await m2()));
   await p2.fill('[data-sl="conn"]', URL0 + '#' + KEY); await p2.click('[data-sl="connbtn"] button'); await p2.waitForTimeout(300);
   check('lưu mã → tự đọc file', /Ready. 4 lists/.test(await m2()) && /27-29/.test(await p2.$eval('[data-sl="file"]', e => e.textContent)) && !(await p2.isVisible('[data-sl="conn"]')), await m2());
-  check('năm mới: tháng 1 trước tháng 12', (await o2()) === 'SL-LATE-0101-01,SL-0101-2,SL-0101-10,SL-1231-5', await o2());
+  const far = m => { const n = new Date(); return Math.min(...[-1, 0, 1].map(y => Math.abs(new Date(n.getFullYear() + y, +m.slice(0, 2) - 1, +m.slice(2)) - new Date(n.getFullYear(), n.getMonth(), n.getDate())))); }; const grp = far('1231') <= far('0101') ? [['SL-1231-5'], ['SL-LATE-0101-01', 'SL-0101-2', 'SL-0101-10']] : [['SL-LATE-0101-01', 'SL-0101-2', 'SL-0101-10'], ['SL-1231-5']];
+  check('qua năm: ngày gần hôm nay nhất trước', (await o2()) === grp.flat().join(), await o2());
   await p2.fill('[data-sl="find"]', '2'); check('tìm số 2 chỉ ra list 2', (await o2()) === 'SL-0101-2' && (await p2.inputValue('[data-sl="picker"]')) === 'Pi', await o2() + ' picker=' + await p2.inputValue('[data-sl="picker"]') + ' ' + await p2.evaluate(() => sessionStorage.bssg_sl_data_v1));
   await p2.fill('[data-sl="find"]', '1'); check('tìm 1 ra LATE-01', (await o2()) === 'SL-LATE-0101-01', await o2()); await p2.fill('[data-sl="find"]', '');
   await p2.click('[data-sl="change"]'); await p2.fill('[data-sl="link"]', 'https://docs.google.com/spreadsheets/d/abcdefghijklmnopqrstuvwxyz/edit#gid=0'); await p2.waitForTimeout(300);
@@ -152,6 +153,33 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
     check('tab bị hãm: bấm 1 lần, tự in 1 lần', (await w6.evaluate(() => window.__printed)) === 1, (Date.now() - t6) + ' ms');
     check('đang mở tờ: khoá nút, giữ nguyên list', [...seen].some(x => x === 'Opening SL-0101-2…|SL-0101-2'), [...seen].join(' ; '));
     check('ra tờ rồi mới sang list kế', (await p6.inputValue('[data-sl="list"]')) === 'SL-0101-10'); await p6.close(); }
+  // 4.2: gõ số ưu tiên hôm nay, gõ late có gợi ý
+  { const p8 = await ctx.newPage(); gsMode = ''; const D = k => { const d = new Date(Date.now() + k * 864e5); return String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0'); };
+    const T0 = D(0), Y = D(-1), M = D(1), add = ['SL-' + Y + '-79', 'SL-' + M + '-79', 'SL-' + T0 + '-79', 'SL-LATE-' + T0 + '-02', 'SL-LATE-' + T0 + '-01', 'SL-LATE-' + T0 + '-10', 'SL-LATE-' + Y + '-01', 'SL-' + Y + '-90', 'SL-' + T0 + '-1']; add.forEach((n, i) => { SRV[n] = tr(20 + i); });
+    await p8.addInitScript({ content: fs.readFileSync(SCRIPT, 'utf8') }); await p8.goto('https://www.bigseller.com/web/order/index.htm?status=processing'); await p8.waitForTimeout(400);
+    await p8.click('[data-bssg="sl-btn"]'); await p8.waitForTimeout(600);
+    const ty = async q => { await p8.fill('[data-sl="find"]', q); return p8.inputValue('[data-sl="list"]'); }, hi = () => p8.$$eval('[data-sl="hints"] button', b => b.map(x => x.textContent).join(' ')), dy = () => p8.$eval('[data-sl="day"]', e => e.textContent);
+    check('79 → hôm nay', (await ty('79')) === 'SL-' + T0 + '-79' && (await hi()).startsWith(T0 + '-79') && (await dy()) === '', await hi());
+    await p8.click('[data-sl="hints"] button[data-name="SL-' + Y + '-79"]'); check('bấm gợi ý hôm qua → chọn, báo không phải hôm nay', (await p8.textContent('[data-sl="print"]')) === 'PRINT SL-' + Y + '-79' && /Not today.*yesterday/.test(await dy()), await dy());
+    check('gõ lại 79 → vẫn về hôm nay', (await ty('79 ')) === 'SL-' + T0 + '-79');
+    check('90 chỉ có hôm qua → có cảnh báo', (await ty('90')) === 'SL-' + Y + '-90' && /yesterday/.test(await dy()));
+    check('late → gợi ý 01 02 10 hôm nay trước', (await ty('late 1'), await ty('late')).startsWith('SL-LATE-' + T0) && (await hi()).replace(/ ✓/g, '').startsWith(['01', '02', '10'].map(x => 'LATE-' + T0 + '-' + x).join(' ')), await hi());
+    for (const [q, n] of [['late 2', 'SL-LATE-' + T0 + '-02'], ['late2', 'SL-LATE-' + T0 + '-02'], ['LATE-10', 'SL-LATE-' + T0 + '-10'], ['1', 'SL-' + T0 + '-1'], [Y + '-79', 'SL-' + Y + '-79'], ['SL-LATE-' + Y + '-01', 'SL-LATE-' + Y + '-01'], ['late 77', '']]) { const g = await ty(q); check('gõ «' + q + '»', g === n, g); }
+    await p8.evaluate(n => localStorage.setItem('bssg_sl_log_v1', JSON.stringify([{ list: n, at: '2026-12-28T10:00:00' }])), 'SL-LATE-' + T0 + '-01'); check('late → chọn sẵn list chưa in', (await ty('late')) === 'SL-LATE-' + T0 + '-02' && /-01 ✓/.test(await hi()), await hi());
+    await p8.screenshot({ path: '/tmp/sl_late.png' }); add.forEach(n => delete SRV[n]); await p8.close(); }
+  // 4.2: chỉ vướng đơn huỷ → 1 lần bấm in luôn phần còn lại; vướng thêm thứ khác thì vẫn dừng
+  { const p7 = await ctx.newPage(); gsMode = ''; const O7 = (n, ts) => { SRV[n] = ts.join(); DET[n] = ts.map(t => [t, [['Sku-A', 1]]]); };
+    Object.assign(other, { ZZ0000000001: { id: 7001, trackingNo: 'ZZ0000000001', state: 'canceled', orderItemList: IT }, ZZ0000000002: { id: 7002, trackingNo: 'ZZ0000000002', state: 'voided', orderItemList: IT }, ZZ0000000003: { id: 7003, trackingNo: 'ZZ0000000003', state: 'In Cancel', orderItemList: IT } });
+    O7('SL-0107-1', [tr(10), 'ZZ0000000001', tr(11), 'ZZ0000000002']); O7('SL-0107-2', [tr(12), 'ZZ0000000003']); O7('SL-0107-3', ['ZZ0000000001']); O7('SL-0107-4', [tr(13), 'ZZ0000000001', 'ZZ0000000099']);
+    await p7.addInitScript({ content: fs.readFileSync(SCRIPT, 'utf8') }); await p7.goto('https://www.bigseller.com/web/order/index.htm?status=processing'); await p7.waitForTimeout(400);
+    await p7.click('[data-bssg="sl-btn"]'); await p7.waitForTimeout(600); await p7.selectOption('[data-sl="list"]', 'SL-0107-1');
+    const w7 = await go(p7, 'print'); await w7.waitForTimeout(1200); const s7 = await stamp(w7);
+    check('đơn huỷ: 1 lần bấm in luôn 2/4, tờ ghi mã bỏ', /Orders: 2 of 4/.test(s7) && /Not on this sheet: ZZ0000000001 \(Canceled\), ZZ0000000002 \(Voided\)/.test(s7) && !/STOP/.test(s7) && (await w7.$eval('.q', e => e.textContent)) === '1010,1011' && (await w7.evaluate(() => window.__printed)) === 1, s7);
+    check('khung cũng báo số đơn bỏ', /SL-0107-1 is ready. 2 orders.\n2 not on the sheet/.test(await p7.$eval('[data-sl="msg"]', e => e.textContent)));
+    for (const [n, why] of [['SL-0107-2', /ZZ0000000003: Cancel requested/], ['SL-0107-3', /ZZ0000000001: Canceled/], ['SL-0107-4', /ZZ0000000099: not found/]]) {
+      await p7.fill('[data-sl="find"]', ''); await p7.selectOption('[data-sl="list"]', n); const c7 = ctx.pages().length; await p7.click('[data-sl="print"]'); await p7.waitForTimeout(700);
+      check('vẫn dừng: ' + n, ctx.pages().length === c7 && why.test(await rep(p7)), await rep(p7)); }
+    for (const n of [1, 2, 3, 4]) { delete SRV['SL-0107-' + n]; delete DET['SL-0107-' + n]; } await w7.close(); await p7.close(); }
   // 3.7: link riêng «cài + nối»: chạy đúng thân script mà Web app trả về, và ô dán cũng nhận link này
   const c4 = await b.newContext(); await c4.route('**/*', r => /script\.google/.test(r.request().url()) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} }) }) : r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
   const p4 = await c4.newPage(), core = fs.readFileSync(SCRIPT, 'utf8'); await p4.goto(O); await p4.evaluate(core);
