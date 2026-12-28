@@ -10,7 +10,10 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 
 - First time on a computer: open the setup link from your manager. Sign in to BigSeller first.
 - New Pickup file: click **New file**, paste the link. Do it on one computer only.
-- Red button: some orders are not in Shipping. Check them, then click it to print the rest.
+- The script finds orders in every BigSeller tab and compares each order with the Pickup file (order, products, quantity).
+- All the same: it prints. Something is different: **nothing is printed**, a red box shows every problem. Read it, then choose what to print.
+- Canceled orders are never printed.
+- A sheet with a red **STOP** line is not complete. Do not use it, print again.
 - Keep the BigSeller Orders tab open until the sheet is printed.
 
 ## For developers

@@ -6,11 +6,12 @@ const ORDER = '<html><head><meta charset="utf-8"></head><body><div id=app>Orders
 const PRINT = `<html><head><meta charset="utf-8"></head><body><div id=app></div><script>
  const k=new URLSearchParams(location.search).get('storeKey'); const v=localStorage.getItem(k)||sessionStorage.getItem(k)||'';
  window.print=()=>{window.__printed=(window.__printed||0)+1};
- setTimeout(()=>{document.getElementById('app').innerHTML='<div class="print_group pick_list"><div class="print_head"><div class="flex"><h1>Summary List</h1><div>SL2612280099</div></div><div class="q list_item">'+v+'</div></div></div>'},300);
+ setTimeout(()=>{document.getElementById('app').innerHTML='<div class="print_group pick_list"><div class="print_head"><div class="flex"><h1>Summary List</h1><div>SL2612280099</div></div><div>Package Qty: '+(v.split(',').length-(window.name==='x'||localStorage.BADSHEET?1:0))+'</div><div>Total Items: '+(v.split(',').length+Number(localStorage.COMBO||0))+'</div><div>Print: Dec 28,2026 15:48</div><div class="q list_item">'+v+'</div></div></div>'},300);
 </script></body></html>`;
-const db = {}, other = { JT9000000999: { id: 9001, trackingNo: 'JT9000000999', viewStatus: 'cancelled' } };
+const IT = [{ varSku: 'Sku-A', quantity: 1 }];
+let TWIN = false; const db = {}, other = { JT9000000999: { id: 9001, trackingNo: 'JT9000000999', state: 'canceled', orderItemList: IT } };
 const tr = i => 'JT' + (1000000000 + i);
-for (let i = 0; i < 300; i++) db[tr(i)] = { id: 1000 + i, trackingNo: tr(i), printLabelMark: 1, viewStatus: 'toShip' };
+for (let i = 0; i < 300; i++) db[tr(i)] = { id: 1000 + i, trackingNo: tr(i), printLabelMark: 1, state: 'processing', viewStatus: 'To Ship', orderItemList: IT };
 // dòng PICKUP cột G..AB (22 cột); mỗi đơn 2 dòng; 1 ô có xuống dòng + dấu "
 const pk = (t, l) => { const c = Array(22).fill(''); c[0] = t; c[1] = '5880'; c[17] = '"1 x Kem ""A""\nroll"'; c[21] = l; return c.join('\t'); };
 const L = [pk('Tracking ID ', ''), pk('', '')];
@@ -22,19 +23,22 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
 (async () => {
   const b = await chromium.launch(); const ctx = await b.newContext({ viewport: { width: 1366, height: 900 } });
   let errs = 0, gsMode = ''; const writes = [], gs = [], KEY = 'k'.repeat(64), URL0 = 'https://script.google.com/macros/s/AKtest/exec';
+  let FILE = '12. (27-29) Orders for Pickup'; const DET = {}, BADR = {}, ALSO = {}, SRV = { 'SL-1231-5': [tr(0), tr(1)].join(), 'SL-0101-2': tr(2), 'SL-0101-10': tr(3), 'SL-LATE-0101-01': tr(4) };
   await ctx.route('**/*', r => {
     const u = r.request().url(), body = r.request().postData() || '';
     if (/script\.google\.com/.test(u)) {
       const q = JSON.parse(body); gs.push(q); let o;
       if (gsMode === 'html') return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/html', body: '<html>Error</html>' });
       if (q.key !== KEY) o = { ok: false, error: 'Wrong connect code' };
-      else o = { ok: true, file: '12. (27-29) Orders for Pickup', at: '', lists: { 'SL-1231-5': [tr(0), tr(1)].join(), 'SL-0101-2': tr(2), 'SL-0101-10': tr(3), 'SL-LATE-0101-01': tr(4) }, people: { 'SL-0101-2': ['Pa', 'Pi'] } };
+      else if (/BADLINK/.test(q.link || '')) o = { ok: false, error: 'No access to this file' };
+      else if (q.list) { const n = q.list, D = DET[n] || SRV[n].split(',').map(x => [x, [['SKU-a', 1]]]); o = { ok: true, file: FILE, list: n, orders: D, badRows: BADR[n] || [], also: ALSO[n] || {}, people: { 'SL-0101-2': ['Pa', 'Pi'] } }; }
+      else o = { ok: true, file: FILE, at: '', lists: SRV, people: { 'SL-0101-2': ['Pa', 'Pi'] } }; if (0) o = { ok: true, file: '12. (27-29) Orders for Pickup', at: '', lists: { 'SL-1231-5': [tr(0), tr(1)].join(), 'SL-0101-2': tr(2), 'SL-0101-10': tr(3), 'SL-LATE-0101-01': tr(4) }, people: { 'SL-0101-2': ['Pa', 'Pi'] } };
       return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(o) });
     }
     if (/\/api\//.test(u)) {
       if (!/pageList/.test(u)) { writes.push(u); return r.fulfill({ contentType: 'application/json', body: '{"code":0}' }); }
-      const q = JSON.parse(body); const src = q.status === '' ? Object.assign({}, db, other) : db;
-      const rows = q.searchContent.split(',').map(t => src[t]).filter(Boolean);
+      const q = JSON.parse(body); if (q.status !== '') console.log('FAIL summary list phải tìm mọi tab'); const src = Object.assign({}, db, other);
+      const wantT = q.searchContent.split(','); const rows = wantT.map(t => src[t]).filter(Boolean).concat(TWIN ? Object.values(db).filter(x => /^TW/.test(x.trackingNo) && wantT.includes(x.trackingNo)) : []);
       return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ code: 0, data: { page: { totalSize: rows.length, rows } } }) });
     }
     return r.fulfill({ contentType: 'text/html; charset=utf-8', body: /summaryList/.test(u) ? PRINT : ORDER });
@@ -46,7 +50,10 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   let fail = 0; const check = (n, ok, x) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  — ' + x : '')); if (!ok) fail++; };
   const msg = () => p.$eval('[data-sl="msg"]', e => e.textContent);
   const paste = t => p.evaluate(t => { const d = new DataTransfer(); d.setData('text/plain', t); document.querySelector('[data-sl="txt"]').dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); }, t);
-  const print = async () => { const [w] = await Promise.all([ctx.waitForEvent('page'), p.click('[data-sl="print"]')]); await w.waitForSelector('[data-bssg="sl-stamp"]'); return w; };
+  const go = async (pg, key) => { const [w] = await Promise.all([ctx.waitForEvent('page'), pg.click('[data-sl="' + key + '"]')]); await w.waitForSelector('[data-bssg="sl-stamp"]'); return w; };
+  const rep = pg => pg.$eval('[data-sl="check"]', e => e.textContent);
+  const print = async () => { await p.click('[data-sl="print"]'); await p.waitForSelector('[data-sl="go-todo"]'); return go(p, 'go-todo'); };
+  const print0 = async () => { const [w] = await Promise.all([ctx.waitForEvent('page'), p.click('[data-sl="print"]')]); await w.waitForSelector('[data-bssg="sl-stamp"]'); return w; };
   const stamp = w => w.$eval('[data-bssg="sl-stamp"]', e => e.textContent);
   check('nút Mark printed vẫn còn', !!(await p.$('[data-bssg="mp-btn"]')));
   await p.click('[data-bssg="sl-btn"]');
@@ -72,10 +79,10 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   // list thiếu đơn: không in ngay, phải bấm lần 2
   await p.selectOption('[data-sl="list"]', 'SL-LATE-1228-01');
   await p.click('[data-sl="print"]'); await p.waitForTimeout(800);
-  check('thiếu đơn → chưa in, nêu lý do', !ctx.pages().some(x => x !== w && /summaryList/.test(x.url())) && /Only 3 of 4.*JT9000000999 \(cancelled\)/.test(await msg()), await msg());
+  check('thiếu đơn → chưa in, nêu lý do', !ctx.pages().some(x => x !== w && /summaryList/.test(x.url())) && /NOT PRINTED YET.*File: 4 orders. BigSeller: Shipping 3 · Cannot print 1.*JT9000000999: Canceled. Will not print/.test(await rep(p)), await rep(p));
   await p.screenshot({ path: '/tmp/sl_warn.png' });
-  w = await print();
-  check('bấm nút đỏ → in 3/4, ghi mã thiếu', /Orders: 3 of 4.*Not on this sheet: JT9000000999/.test(await stamp(w)));
+  w = await go(p, 'go-todo');
+  check('bấm nút đỏ → in 3/4, ghi mã thiếu', /Orders: 3 of 4.*Not on this sheet: JT9000000999 \(Canceled\)/.test(await stamp(w)));
   await p.reload(); await p.waitForTimeout(500); check('tải lại trang vẫn còn list', (await p.$$('[data-sl="list"] option')).length === 3);
   // localStorage đầy (gặp trên máy thật)
   await p.evaluate(() => { let s = 'x'.repeat(1 << 20), i = 0; while (s.length > 1) { try { localStorage.setItem('f' + i++, s); } catch (e) { s = s.slice(s.length >> 1); } } });
@@ -108,12 +115,13 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   const old = () => p2.evaluate(() => { window.__bssgSL.STALE_MS = -1; });
   await old(); let n0 = gs.length; await p2.fill('[data-sl="find"]', '2'); await p2.fill('[data-sl="picker"]', 'Hand name');
   const [w3] = await Promise.all([ctx.waitForEvent('page'), p2.press('[data-sl="find"]', 'Enter')]); await w3.waitForSelector('[data-bssg="sl-stamp"]');
-  check('gõ số + Enter: đọc lại file rồi in, giữ tên gõ tay', gs.length === n0 + 1 && /SL-0101-2/.test(await stamp(w3)) && /Hand name/.test(await stamp(w3)), await stamp(w3));
+  check('gõ số + Enter: đọc lại file rồi in, giữ tên gõ tay', gs.length === n0 + 1 && gs[gs.length - 1].list === 'SL-0101-2' && /Checked: same as/.test(await stamp(w3)) && /SL-0101-2/.test(await stamp(w3)) && /Hand name/.test(await stamp(w3)), await stamp(w3));
   await p2.fill('[data-sl="find"]', '10'); check('list khác không dính tên gõ tay', (await p2.inputValue('[data-sl="picker"]')) === '');
   await p2.waitForTimeout(700);
   gsMode = 'html'; n0 = ctx.pages().length; await p2.click('[data-sl="print"]'); await p2.waitForTimeout(800);
-  check('Google lỗi → chưa in, báo bấm lại', ctx.pages().length === n0 && /Google is busy.*Press PRINT again/s.test(await m2()) && (await o2()) === 'SL-0101-10', await m2());
-  const [w4] = await Promise.all([ctx.waitForEvent('page'), p2.click('[data-sl="print"]')]); await w4.waitForSelector('[data-bssg="sl-stamp"]');
+  check('Google lỗi → chưa in, báo bấm lại', ctx.pages().length === n0 && /NOT PRINTED.*Google is busy.*Press PRINT again/s.test(await m2()) && (await o2()) === 'SL-0101-10', await m2());
+  await p2.click('[data-sl="print"]'); await p2.waitForSelector('[data-sl="go-todo"]'); check('list cũ → nói rõ chưa kiểm mã hàng', /Products not checked for 1/.test(await rep(p2)));
+  const w4 = await go(p2, 'go-todo');
   check('bấm lại → in bằng list đã đọc', /SL-0101-10/.test(await stamp(w4)));
   check('giao diện không còn tiếng Việt', !/[À-ÖØ-öø-ỹ]/.test(await p2.evaluate(() => [...document.querySelectorAll('[data-bssg]')].map(e => e.textContent).join(' '))));
   // 3.4: mở link cài đặt
@@ -127,6 +135,34 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   await p3.goto('about:blank'); await p3.goto(O + '#phcode=' + 'B'.repeat(30) + '.' + KEY); await p3.waitForTimeout(400);
   check('link lạ không đổi được Web app', /already set up/.test(await m3()) && (await p3.evaluate(() => localStorage.bssg_sl_conn_v1)).includes(DEP));
   await p3.reload(); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
+  // 3.6: đối chiếu hai chiều, mọi tab
+  gsMode = ''; const sel2 = async n => { await p2.fill('[data-sl="find"]', ''); await p2.selectOption('[data-sl="list"]', n); };
+  const I = (...a) => a.map(x => ({ varSku: x[0], quantity: x[1] }));
+  SRV['SL-0102-1'] = 'x'; const set = (t, st, it) => { db[t] = { id: 7000 + Object.keys(db).length, trackingNo: t, state: st, orderItemList: it || IT }; return t; };
+  const A = set('MX0000000001', 'pickup'), B1 = set('MX0000000002', 'platformProcessing'), C = set('MX0000000003', 'new'), D1 = set('MX0000000004', 'shipped'), E = set('MX0000000005', 'In Cancel'), F = set('MX0000000006', 'processing', I(['SKU-A', 2], ['GIFT', 1])), G = set('MX0000000007', 'weird');
+  const ok = [['Sku-A', 1]];
+  DET['SL-0102-1'] = [[A, ok], [B1, ok], [C, ok], [D1, ok], [E, ok], [F, [['SKU-A', 1], ['SKU-B', 1]]], [G, ok], ['MX0000000099', ok]];
+  SRV['SL-0102-1'] = DET['SL-0102-1'].map(x => x[0]).join(); BADR['SL-0102-1'] = [120, 121]; ALSO['SL-0102-1'] = { [A]: 'SL-0101-9' };
+  await p2.click('[data-sl="refresh"]'); await p2.waitForTimeout(300); await sel2('SL-0102-1'); n0 = ctx.pages().length;
+  await p2.click('[data-sl="print"]'); await p2.waitForSelector('[data-sl="go-all"]'); const R = await rep(p2); await p2.screenshot({ path: '/tmp/sl_check.png' });
+  check('mọi lệch đều hiện, chưa in', ctx.pages().length === n0 && ['File: 8 orders', 'To Pickup 1', 'Platform Processing 1', 'New Orders 1', 'Shipping 1', 'Shipped 1', 'Cannot print 3', '1 orders are already shipped', E + ': Cancel requested', G + ': unknown status "weird"', 'MX0000000099: not found', F + ': products differ. SKU-A: file 1, BigSeller 2; SKU-B: file 1, BigSeller 0; GIFT: file 0, BigSeller 1', A + ': also in SL-0101-9', '120, 121'].every(x => { const y = R.includes(x); if (!y) console.log('   thiếu', x); return y; }), R);
+  let w5 = await go(p2, 'go-todo'); check('in phần chưa giao: 4 đơn ở 4 tab', (await w5.$eval('.q', e => e.textContent)).split(',').length === 4 && /1 orders already shipped \(not on this sheet\)/.test(await stamp(w5)), await stamp(w5));
+  await sel2('SL-0102-1'); await p2.click('[data-sl="print"]'); w5 = await (await p2.waitForSelector('[data-sl="go-all"]'), go(p2, 'go-all')); check('in tất cả: 5 đơn', (await w5.$eval('.q', e => e.textContent)).split(',').length === 5);
+  // F có 3 món nhưng tờ giả chỉ đếm 1 món/đơn → phải đóng dấu STOP, không tự in
+  await w5.waitForSelector('[data-bssg="sl-stop"]'); await w5.waitForTimeout(900); check('tờ BigSeller lệch số món → STOP, không tự in', !(await w5.evaluate(() => window.__printed)) && /STOP.*5 items, expected 7/.test(await m2()), await m2());
+  // hai kiện chung một mã: in cả hai
+  db.TW1 = { id: 8001, trackingNo: 'TW00000001', state: 'processing', orderItemList: I(['X', 1]) }; db.TW2 = { id: 8002, trackingNo: 'TW00000001', state: 'processing', orderItemList: I(['Y', 1]) }; TWIN = true;
+  DET['SL-0102-3'] = [['TW00000001', [['X', 1], ['Y', 1]]]]; SRV['SL-0102-3'] = 'TW00000001'; await p2.click('[data-sl="refresh"]'); await p2.waitForTimeout(300); await sel2('SL-0102-3');
+  w5 = await go(p2, 'print'); check('mã có 2 kiện: in cả 2, khớp thì in luôn', (await w5.$eval('.q', e => e.textContent)) === '8001,8002');
+  await p2.waitForTimeout(700); await sel2('SL-0102-3'); await p2.evaluate(() => localStorage.setItem('BADSHEET', '1')); w5 = await go(p2, 'print'); await w5.waitForSelector('[data-bssg="sl-stop"]'); check('tờ thiếu kiện → STOP', /1 packages, expected 2/.test(await m2()), await m2()); await p2.evaluate(() => localStorage.removeItem('BADSHEET'));
+  // combo: BigSeller tách ra nhiều món hơn → không báo nhầm
+  await p2.waitForTimeout(700); db.TW1.orderItemList[0].group = true; await p2.evaluate(() => localStorage.setItem('COMBO', '5')); await sel2('SL-0102-3'); w5 = await go(p2, 'print'); await w5.waitForTimeout(1200); check('hàng combo tách món → không báo nhầm', /is ready/.test(await m2()) && !(await w5.$('[data-bssg="sl-stop"]')), await m2()); await p2.evaluate(() => localStorage.removeItem('COMBO'));
+  // link file
+  await p2.click('[data-sl="change"]'); await p2.fill('[data-sl="link"]', 'hello'); check('dán bậy → báo ngay', /not a Google Sheet link.*Still using: 12/s.test(await m2()));
+  await p2.fill('[data-sl="link"]', 'https://docs.google.com/spreadsheets/d/BADLINKxxxxxxxxxxxxxxxxxxxxxx/edit'); await p2.waitForTimeout(300); check('link không mở được → báo, giữ file cũ', /Cannot use this link: No access.*Still using: 12/s.test(await m2()), await m2());
+  await p2.fill('[data-sl="link"]', 'https://docs.google.com/spreadsheets/d/abcdefghijklmnopqrstuvwxyz/edit'); await p2.waitForTimeout(300); check('link tốt → báo tên file, số list, số đơn', /New file OK: 12.*6 lists, 14 orders/s.test(await m2()), await m2());
+  FILE = '13. (30) Orders for Pickup'; await sel2('SL-0102-3'); n0 = ctx.pages().length; await p2.click('[data-sl="print"]'); await p2.waitForTimeout(800); check('máy khác đã đổi file → không in, báo đổi', ctx.pages().length === n0 && /NOT PRINTED.*changed to: 13/s.test(await m2()), await m2());
+  await p2.fill('[data-sl="find"]', '777'); await p2.press('[data-sl="find"]', 'Enter'); check('gõ số không có → báo', /List not found/.test(await m2()));
   check('mã công khai không chứa khoá', !/macros\/s\/AK/.test(fs.readFileSync(SCRIPT, 'utf8')));
   check('không gửi lệnh ghi nào lên BigSeller', writes.length === 0, writes.length); check('không lỗi JS', errs === 0);
   await b.close(); console.log(fail ? 'Summary list: FAIL ' + fail : 'Summary list: PASS ALL'); process.exit(fail ? 1 : 0);

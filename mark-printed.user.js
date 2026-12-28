@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.5
+// @version      3.6
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -42,6 +42,8 @@
 // 2.9 (thử thật 300 đơn): nút Undo chỉ đếm / hiện khi có đơn lần đó đổi chưa in → đã in; dòng tốc độ đặt dưới kết quả.
 //   «Undo last run» = cancelLabelPrint.json: trả cờ «chưa in» nhưng số lần in bị xoá, Order Log giữ dòng cũ (thử thật 14/12, 4 đơn đã in).
 
+// 3.6 (28/12 «ở tab nào cũng in được, lỗi gì cũng phải hiện, đối chiếu cả hai bên»): tìm đơn ở MỌI tab; trước khi in so từng đơn với file Pickup
+//   (đủ đơn, mã hàng, số lượng, trùng list, đã huỷ, đã giao). Có gì lệch thì dừng, hiện hết ra, người dùng chọn rồi mới in.
 // 3.4 (28/12 «có làm tự động được không»): mở link cài đặt một lần là máy tự nối, không phải dán mã.
 // 3.3 (anh 28/12): nút «Summary list» cạnh «Mark printed»: dán link file Pickup, chọn list → mở tờ summary list của
 //   BigSeller có sẵn tên list, picker, packer, last tracking trên đầu tờ. Không đổi trạng thái đơn, không đụng phần Mark printed / Sort Guard.
@@ -78,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.5';
+  var VERSION = '3.6';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -351,7 +353,7 @@
   function mpLookup(list, onProg, scope) {
     var want = {};
     for (var i = 0; i < list.length; i++) want[list[i].toUpperCase()] = 1;
-    var res = { rows: {}, byTrack: {} };
+    var res = { rows: {}, byTrack: {}, all: {} };
     var chunks = [];
     for (var c = 0; c < list.length; c += MP.CHUNK) chunks.push(list.slice(c, c + MP.CHUNK));
     var ci = 0;
@@ -368,7 +370,11 @@
             var tr = mpRowTracks(row, want);
             if (!tr.length || row.id == null) continue;
             res.rows[row.id] = row;
-            for (var t = 0; t < tr.length; t++) res.byTrack[tr[t]] = row.id;
+            for (var t = 0; t < tr.length; t++) {
+              res.byTrack[tr[t]] = row.id;
+              var same = res.all[tr[t]] || (res.all[tr[t]] = []);
+              if (same.indexOf(row.id) < 0) same.push(row.id);
+            }
           }
           if (onProg) onProg(Math.min(list.length, (ci - 1) * MP.CHUNK + Math.min(ch.length, page * MP.PAGE_SIZE)), list.length);
           var total = Number(pg.totalSize || 0);
@@ -697,10 +703,15 @@
     PICKUP_GAP: 21,                  // cột AB cách cột G 21 cột
     LINK_RE: /#phcode=([\w-]{20,})\.(\w{16,})/,   // link cài đặt: …/web/order/index.htm#phcode=<mã triển khai>.<khoá>
     READ_MAX_MS: 60000,
-    STAMP_EVERY_MS: 400
+    STAMP_EVERY_MS: 400,
+    PLAN_MS: 180000,                 // kết quả kiểm quá 3 phút thì phải kiểm lại
+    // Trạng thái thật trên BigSeller (soi 28/12): còn phải nhặt · đã giao (chỉ in khi người dùng chọn) · còn lại không bao giờ in
+    TODO: { 'new': 'New Orders', processing: 'Shipping', pickup: 'To Pickup', platformprocessing: 'Platform Processing' },
+    DONE: { shipped: 'Shipped', completed: 'Completed' },
+    DEAD: { canceled: 'Canceled', cancelled: 'Canceled', 'in cancel': 'Cancel requested', voided: 'Voided', unpaid: 'Unpaid' }
   };
   window.__bssgSL = SL;
-  var slBox = null, slBtn = null, slData = { lists: {}, people: {} }, slArm = null, slBusy = false, slLoading = null, slEdit = '', slOldOk = 0;
+  var slBox = null, slBtn = null, slData = { lists: {}, people: {} }, slPlan = null, slBusy = false, slLoading = null, slEdit = '', slOldOk = 0;
 
   // TSV của Google Sheets: ô có xuống dòng được bọc "…", dấu " bên trong viết thành "".
   function slRows(text) {
@@ -748,7 +759,7 @@
     for (k in p.people) if (Object.prototype.hasOwnProperty.call(p.people, k)) slData.people[k] = p.people[k];
     if (nl) { slData.file = ''; slData.at = Date.now(); }     // đã dán tay thì không tự đọc đè lên
     slSave();
-    slArm = null;
+    slPlanClear();
     slFill();
     slConnShow();
     if (!nl && !p.nPeople) slMsg('No SL-… list found in what you pasted. Copy PICKUP columns G to AB, or PACKER columns C to H.', '#dc2626');
@@ -802,32 +813,43 @@
     slQ('filebox').style.display = on ? 'block' : 'none';
   }
   function slStale() { return !!slConn() && (slData.file || !Object.keys(slData.lists).length) && Date.now() - (slData.at || 0) > SL.STALE_MS; }
-  // Đọc file. Trả Promise<true/false>; đang đọc dở thì dùng chung lần đọc đó.
-  function slLoad() {
-    var c = slConn(), link = slQ('link').value.trim();
-    if (!c) return Promise.resolve(false);
-    if (slLoading) return slLoading;
-    slQ('refresh').textContent = 'Reading…';
-    slMsg('Reading the Pickup file…');
-    var body = { key: c.key }; if (link) body.link = link;
+  function slRead(body) {
+    var c = slConn();
+    if (!c) return Promise.reject(new Error('This computer is not set up.'));
+    body.key = c.key;
     // text/plain: Web app của Google không nhận kiểu JSON từ trang khác
     var stop = typeof AbortController === 'function' ? new AbortController() : null, tm = setTimeout(function () { if (stop) stop.abort(); }, SL.READ_MAX_MS);
-    slLoading = fetch(c.url, { signal: stop ? stop.signal : undefined, method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(body) })
+    return fetch(c.url, { signal: stop ? stop.signal : undefined, method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(body) })
       .then(function (r) { return r.text(); }).then(function (t) {
+        clearTimeout(tm);
         var j; try { j = JSON.parse(t); } catch (e) { throw new Error('Google is busy. Try again in 1 minute.'); }
         if (!j.ok) throw new Error(j.error || 'unknown error');
-        var d = { lists: {}, people: {}, file: j.file, at: Date.now() }, n = 0, k;
-        for (k in j.lists) if (Object.prototype.hasOwnProperty.call(j.lists, k)) { d.lists[k] = String(j.lists[k]).split(','); n++; }
+        return j;
+      }).catch(function (e) { clearTimeout(tm); throw e.name === 'AbortError' ? new Error('Google is too slow. Try again.') : e; });
+  }
+  // Đọc cả file. Trả Promise<true/false>; đang đọc dở thì dùng chung lần đọc đó.
+  function slLoad() {
+    var link = slQ('link').value.trim(), was = slData.file;
+    if (!slConn()) return Promise.resolve(false);
+    if (slLoading) return link ? slLoading.then(slLoad) : slLoading;     // dán link lúc đang đọc dở: đọc xong thì đọc tiếp link mới
+    slQ('refresh').textContent = 'Reading…';
+    slMsg(link ? 'Checking the new file…' : 'Reading the Pickup file…');
+    slLoading = slRead(link ? { link: link } : {}).then(function (j) {
+        var d = { lists: {}, people: {}, file: j.file, at: Date.now() }, n = 0, orders = 0, k;
+        for (k in j.lists) if (Object.prototype.hasOwnProperty.call(j.lists, k)) { d.lists[k] = String(j.lists[k]).split(','); orders += d.lists[k].length; n++; }
         for (k in j.people) if (Object.prototype.hasOwnProperty.call(j.people, k)) d.people[k] = { packer: j.people[k][0] || '', picker: j.people[k][1] || '' };
-        slData = d; slArm = null; slSave(); slQ('link').value = ''; slQ('linkbox').style.display = 'none'; slFill();
-        slMsg('Ready. ' + n + ' lists.', '#16a34a');
+        slData = d; slPlanClear(); slSave();
+        if (link) { slQ('link').value = ''; slQ('linkbox').style.display = 'none'; }
+        slFill();
+        if (!n) slMsg('This file has no lists yet: ' + j.file, '#dc2626');
+        else slMsg((link ? 'New file OK: ' + j.file + '\n' : 'Ready. ') + n + ' lists, ' + orders.toLocaleString('en-US') + ' orders.', '#16a34a');
         return true;
       }).catch(function (e) {
-        slMsg('Cannot read the Pickup file: ' + (e.name === 'AbortError' ? 'Google is too slow. Try again.' : e.message), '#dc2626');
+        slMsg((link ? 'Cannot use this link: ' : 'Cannot read the Pickup file: ') + e.message + (link && was ? '\nStill using: ' + was : ''), '#dc2626');
         if (/connect code/i.test(e.message)) slQ('connbox').style.display = 'block';
         if (/link first|not an? /i.test(e.message)) slQ('linkbox').style.display = 'block';
         return false;
-      }).then(function (ok) { clearTimeout(tm); slLoading = null; slQ('refresh').textContent = 'Refresh'; return ok; });
+      }).then(function (ok) { slLoading = null; slQ('refresh').textContent = 'Refresh'; return ok; });
     return slLoading;
   }
   // SL-1228-74 → ngày mới trước; cùng ngày: list LATE trước, rồi số tăng dần. Tháng 1 mới hơn tháng 12.
@@ -874,11 +896,61 @@
     slBtnState();
   }
   function slBtnState() {
-    var b = slQ('print'), name = slQ('list').value, armed = slArm && slArm.name === name;
+    var b = slQ('print'), name = slQ('list').value, plan = slPlan && slPlan.name === name;
     b.disabled = slBusy || !name;
     b.style.opacity = b.disabled ? '.45' : '1';
-    b.style.background = armed ? '#dc2626' : '#1d4ed8';
-    b.textContent = armed ? 'Print ' + slArm.found + ' of ' + slArm.total + ' orders' : 'PRINT';
+    b.style.background = plan ? '#fff' : '#1d4ed8';
+    b.style.color = plan ? '#1d4ed8' : '#fff';
+    b.textContent = slBusy ? 'Checking…' : plan ? 'CHECK AGAIN' : 'PRINT';
+    slQ('check').style.display = plan && !slBusy ? 'block' : 'none';
+  }
+  function slPlanClear() { slPlan = null; if (slBox) { slQ('check').innerHTML = ''; slBtnState(); } }
+
+  // ----- 3.6: đối chiếu hai chiều file Pickup ↔ BigSeller -----
+  function slState(row) { return String(row.state || row.viewStatus || '').trim().toLowerCase(); }
+  function slSum(pairs) {
+    var m = {};
+    for (var i = 0; i < pairs.length; i++) { var k = String(pairs[i][0] || '(no SKU)').trim().toUpperCase(); m[k] = (m[k] || 0) + (Number(pairs[i][1]) || 0); }
+    return m;
+  }
+  // Trả '' nếu giống nhau, không thì nêu đúng mã hàng lệch (cả mã chỉ có ở một bên).
+  function slDiff(file, big) {
+    var a = slSum(file), b = slSum(big), out = [], k;
+    for (k in a) if (Object.prototype.hasOwnProperty.call(a, k) && a[k] !== (b[k] || 0)) out.push(k + ': file ' + a[k] + ', BigSeller ' + (b[k] || 0));
+    for (k in b) if (Object.prototype.hasOwnProperty.call(b, k) && !Object.prototype.hasOwnProperty.call(a, k)) out.push(k + ': file 0, BigSeller ' + b[k]);
+    return out.join('; ');
+  }
+  // orders = [[mã, [[SKU, SL], …] | null], …] theo thứ tự trong file; more = { badRows, also }
+  function slCompare(orders, res, more) {
+    var p = { todo: [], done: [], dead: [], diff: [], noItems: 0, tabs: {}, lines: [] }, i, k;
+    for (i = 0; i < orders.length; i++) {
+      var t = orders[i][0], ids = res.all[t] || [], todo = [], done = [], why = [];
+      for (k = 0; k < ids.length; k++) {
+        var row = res.rows[ids[k]], st = slState(row);
+        if (SL.TODO[st]) todo.push(row); else if (SL.DONE[st]) done.push(row);
+        else why.push(SL.DEAD[st] || 'unknown status "' + st + '"');
+      }
+      var use = todo.length ? todo : done;
+      if (!use.length) { p.dead.push([t, why.length ? why.join(', ') : 'not found in BigSeller']); continue; }
+      var big = [], qty = 0, ok = true, id = [], combo = false;
+      for (k = 0; k < use.length; k++) {
+        var it = use[k].orderItemList, tab = SL.TODO[slState(use[k])] || SL.DONE[slState(use[k])];
+        id.push(use[k].id);
+        if (k === 0) p.tabs[tab] = (p.tabs[tab] || 0) + 1;
+        if (!it || !it.length) { ok = false; continue; }
+        for (var n = 0; n < it.length; n++) { big.push([it[n].varSku || it[n].inventorySku, it[n].quantity]); qty += Number(it[n].quantity) || 0; if (it[n].group) combo = true; }
+      }
+      (todo.length ? p.todo : p.done).push({ t: t, ids: id, qty: ok ? qty : NaN, combo: combo });
+      if (!ok || !orders[i][1]) p.noItems++;
+      else { var d = slDiff(orders[i][1], big); if (d) p.diff.push([t, d]); }
+    }
+    // Mọi điểm lệch đều thành dòng báo, không cắt bớt.
+    for (i = 0; i < p.dead.length; i++) p.lines.push(p.dead[i][0] + ': ' + p.dead[i][1] + '. Will not print.');
+    for (i = 0; i < p.diff.length; i++) p.lines.push(p.diff[i][0] + ': products differ. ' + p.diff[i][1]);
+    for (k in more.also) if (Object.prototype.hasOwnProperty.call(more.also, k)) p.lines.push(k + ': also in ' + more.also[k] + ' in the Pickup file.');
+    if (more.badRows.length) p.lines.push('PICKUP rows without a good tracking number: ' + more.badRows.join(', '));
+    if (p.noItems) p.lines.push('Products not checked for ' + p.noItems + ' orders.');
+    return p;
   }
 
   // Khung tên list, chèn trên cùng tờ in. Gọi lại nhiều lần vẫn chỉ có 1 khung (F5 trang in thì chèn lại).
@@ -893,7 +965,7 @@
         '<div>Picker: <b>' + escapeHtml(job.picker || '__________') + '</b> &nbsp;&nbsp; Packer: <b>' + escapeHtml(job.packer || '__________') + '</b></div>' +
         '<div>Orders: <b>' + job.found + '</b>' + (job.found !== job.total ? ' of ' + job.total + ' in the list' : '') +
         ' &nbsp;&nbsp; Last tracking: <b>' + escapeHtml(job.last) + '</b></div>' +
-        (job.missing.length ? '<div>Not on this sheet: ' + escapeHtml(job.missing.slice(0, 10).join(', ')) + (job.missing.length > 10 ? ' … +' + (job.missing.length - 10) : '') + '</div>' : '');
+        (job.notes.length ? '<div>' + job.notes.map(escapeHtml).join('<br>') + '</div>' : '<div>Checked: same as the Pickup file.</div>');
       head.insertBefore(d, head.firstChild);
       doc.title = job.name;
     }
@@ -903,92 +975,159 @@
     }
     return '';
   }
+  // Tờ BigSeller vẽ ra phải đủ số kiện, số món như đã kiểm; lệch hoặc không đọc được thì đóng dấu STOP và không tự in.
+  function slSheetBad(doc, job) {
+    var tx = (doc.querySelector('.print_group') || doc.body).textContent, out = [];
+    function num(re) { var m = re.exec(tx); return m ? Number(m[1].replace(/,/g, '')) : null; }
+    var pk = num(/Package Qty:\s*([\d,]+)/i), it = num(/Total Items:\s*([\d,]+)/i);
+    if (pk !== job.packages) out.push('BigSeller sheet shows ' + (pk == null ? '?' : pk) + ' packages, expected ' + job.packages);
+    // BigSeller tách hàng combo thành từng món lẻ (thử thật: 167 món trên đơn → 203 món trên tờ) → có combo thì chỉ bắt lỗi thiếu
+    if (!isNaN(job.items) && (it == null || it < job.items || (!job.combo && it !== job.items)))
+      out.push('BigSeller sheet shows ' + (it == null ? '?' : it) + ' items, expected ' + job.items);
+    if (doc.querySelectorAll('.print_group').length > 1) out.push('BigSeller made more than one sheet');
+    return out.join('. ');
+  }
   function slWatch(w, job) {
     var t0 = Date.now(), logged = false;
     var t = setInterval(function () {
       try {
-        if (w.closed) { clearInterval(t); return; }
-        if (!/summaryList\.htm/.test(w.location.pathname)) return;
-        var no = slStamp(w.document, job);
-        if (no && !logged && w.document.querySelector('.print_group .list_item')) {   // đủ số list + bảng hàng rồi mới in
-          logged = true;
-          slLogAdd({ list: job.name, bs: no, orders: job.found, at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19) });
-          slFill();
-          slMsg(job.name + ' is ready. ' + job.found + ' orders.', '#16a34a');
-          if (job.auto) setTimeout(function () { try { w.focus(); w.print(); } catch (e2) {} }, 600);
-        } else if (!logged && Date.now() - t0 > 60000) {
+        if (w.closed) { clearInterval(t); if (!logged) slMsg(job.name + ': the sheet was closed before it was ready. Not printed.', '#dc2626'); return; }
+        if (!logged && Date.now() - t0 > 60000) {
           t0 = Infinity;
           slMsg(job.name + ' did not open. Close that tab and print again.', '#dc2626');
+        }
+        if (!/summaryList\.htm/.test(w.location.pathname)) return;
+        var no = slStamp(w.document, job), doc = w.document;
+        if (no && !logged && doc.querySelector('.print_group .list_item')) {   // đủ số list + bảng hàng rồi mới in
+          logged = true;
+          job.bad = slSheetBad(doc, job);
+          if (!job.bad) slLogAdd({ list: job.name, bs: no, orders: job.found, at: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19) });
+          slFill();
+          if (job.bad) slMsg(job.name + ': STOP. ' + job.bad + '. Do not use this sheet. Print again.', '#dc2626');
+          else slMsg(job.name + ' is ready. ' + job.found + ' orders.' + (job.picker ? '' : '\nNo picker name in PACKER.'), job.picker ? '#16a34a' : '#b45309');
+          if (job.auto && !job.bad) setTimeout(function () { try { w.focus(); w.print(); } catch (e2) { slMsg('Press Ctrl+P in the new tab to print ' + job.name + '.', '#b45309'); } }, 600);
+        }
+        if (job.bad && !doc.querySelector('[data-bssg="sl-stop"]') && doc.querySelector('[data-bssg="sl-stamp"]')) {
+          var x = doc.createElement('div');
+          x.setAttribute('data-bssg', 'sl-stop');
+          x.style.cssText = 'background:#dc2626;color:#fff;font:700 20px ' + FONT + ';padding:8px;margin-bottom:8px';
+          x.textContent = 'STOP: ' + job.bad;
+          doc.querySelector('[data-bssg="sl-stamp"]').insertBefore(x, doc.querySelector('[data-bssg="sl-stamp"]').firstChild);
         }
       } catch (e) {}
     }, SL.STAMP_EVERY_MS);
   }
-
-  function slPrint() {
-    var name = slQ('list').value, tracks = slData.lists[name];
-    if (slBusy || !tracks || !tracks.length) return;
-    if (mpBusy) { slMsg('Mark printed is still running. Please wait.', '#b45309'); return; }
-    var armed = slArm && slArm.name === name ? slArm : null;
-    var job = { name: name, picker: slQ('picker').value.trim(), packer: slQ('packer').value.trim(), total: tracks.length,
-      last: tracks[tracks.length - 1], auto: slQ('auto').checked, missing: [], found: 0 };
+  function slTab() {
     // Mở cửa sổ ngay trong cú bấm, nếu chờ tìm đơn xong mới mở thì Chrome chặn popup.
     var w = window.open('about:blank', '_blank');
-    if (!w) { slMsg('Chrome blocked the new tab. Allow pop-ups for bigseller.com, then print again.', '#dc2626'); return; }
-    try { w.document.body.textContent = 'Loading ' + name + '…'; } catch (e) {}
-    mpBusy = slBusy = true; mpStop = false; slArm = null; slBtnState(); mpRefresh();
-    // List có thể vừa được chia lại trong file → dữ liệu cũ hơn 1 phút thì đọc lại rồi mới in. Google lỗi: bấm lần nữa mới dùng bản cũ.
-    var old = slStale() && Date.now() - slOldOk > 120000;
-    (old ? slLoad() : Promise.resolve(true)).then(function (ok) {
-      if (!ok) { slOldOk = Date.now(); slMsg(slQ('msg').textContent + '\nPress PRINT again to use the list read at ' + new Date(slData.at || 0).toTimeString().slice(0, 5) + '.', '#dc2626'); w.close(); return null; }
-      tracks = slData.lists[name];
-      if (!tracks) { w.close(); slMsg(name + ' is not in the Pickup file any more.', '#dc2626'); return null; }
-      if (old) { slQ('list').value = name; slInfo(); job.picker = slQ('picker').value.trim(); job.packer = slQ('packer').value.trim(); }
-      job.total = tracks.length; job.last = tracks[tracks.length - 1];
-      slMsg('Finding ' + tracks.length + ' orders…');
-      return mpLookup(tracks, null, 'ship');
+    if (!w) slMsg('Chrome blocked the new tab. Allow pop-ups for bigseller.com, then print again.', '#dc2626');
+    return w;
+  }
+
+  // Đọc list từ file + tìm đơn ở mọi tab + so. Khớp hết thì in luôn, có gì lệch thì dừng và hiện ra.
+  function slPrint() {
+    var name = slQ('list').value;
+    if (slBusy) return;
+    if (!name || !slData.lists[name]) { slMsg('List not found. Check the number.', '#dc2626'); return; }
+    if (mpBusy) { slMsg('Mark printed is still running. Please wait.', '#b45309'); return; }
+    var w = slTab(); if (!w) return;
+    try { w.document.body.textContent = 'Checking ' + name + '…'; } catch (e) {}
+    mpBusy = slBusy = true; mpStop = false; slPlanClear(); mpRefresh();
+    slMsg('Checking ' + name + '…');
+    var live = false, more = { badRows: [], also: {} }, orders = null;
+    var saved = function () { return slData.lists[name].map(function (t) { return [t, null]; }); };
+    (slLoading || Promise.resolve()).then(function () {
+    if (!slData.lists[name]) throw new Error('This list is not in the Pickup file.');
+    slMsg('Checking ' + name + '…');
+    live = !!slConn() && !!slData.file;
+    return live ? slRead({ list: name }).catch(function (e) {
+      // Google lỗi: không lặng lẽ dùng bản cũ, phải bấm lần nữa.
+      if (Date.now() - slOldOk < 120000) return null;
+      slOldOk = Date.now();
+      throw new Error(e.message + '\nPress PRINT again to use the list read at ' + new Date(slData.at || 0).toTimeString().slice(0, 5) + '.');
+    }) : null;
+    }).then(function (j) {
+      if (j && j.file !== slData.file) {
+        return slLoad().then(function () { throw new Error('The Pickup file was changed to: ' + j.file + '\nCheck the list number and press PRINT again.'); });
+      }
+      if (j && !j.orders) j = null;
+      if (j) {
+        if (!j.orders.length && !j.badRows.length) throw new Error(name + ' is not in the Pickup file any more.');
+        orders = j.orders; more = { badRows: j.badRows || [], also: j.also || {} };
+        slData.lists[name] = orders.map(function (o) { return o[0]; });
+        var pp = j.people && j.people[name];
+        slData.people[name] = { packer: pp ? pp[0] : '', picker: pp ? pp[1] : '' };
+        slSave();
+        if (slQ('list').value === name) slInfo();
+      } else orders = saved();
+      if (!orders.length) throw new Error('No good tracking numbers in ' + name + '.');
+      return mpLookup(orders.map(function (o) { return o[0]; }), null, 'all');
     }).then(function (res) {
-      if (!res) return;
-      var ids = [], seen = {};
-      for (var i = 0; i < tracks.length; i++) {
-        var id = res.byTrack[tracks[i]];
-        if (id == null) { job.missing.push(tracks[i]); continue; }
-        job.found++;
-        if (!seen[id]) { seen[id] = 1; ids.push(id); }
-      }
-      if (!ids.length) { w.close(); slMsg('No orders of ' + name + ' are in Shipping. Nothing to print.', '#dc2626'); return; }
-      if (job.missing.length && !(armed && armed.missing === job.missing.join())) {
-        w.close();
-        return mpSleep(MP.LOOKUP_PAUSE_MS).then(function () { return mpLookup(job.missing, null, 'all'); }).then(function (r2) {
-          var why = [];
-          for (var k = 0; k < job.missing.length; k++) {
-            var row = r2.rows[r2.byTrack[job.missing[k]]];
-            why.push(job.missing[k] + ' (' + (row ? String(row.viewStatus || row.status || '?') : 'not found') + ')');
-          }
-          slArm = { name: name, found: job.found, total: job.total, missing: job.missing.join() };
-          slMsg('Only ' + job.found + ' of ' + job.total + ' orders are in Shipping. Missing: ' + why.slice(0, 8).join(', ') + (why.length > 8 ? ' … +' + (why.length - 8) : '') +
-            '\nPress the red button to print without them.', '#b45309');
-        });
-      }
-      job.key = SL.KEY_PREFIX + Date.now() + '-phmp';
-      var v = ids.join(','), saved = false;
-      // sessionStorage của tab in là đủ (thử thật 28/12) → không làm đầy thêm localStorage của BigSeller.
-      try { w.sessionStorage.setItem(job.key, v); saved = true; } catch (e1) {}
-      if (!saved) { try { localStorage.setItem(job.key, v); saved = true; } catch (e2) {} }
-      if (!saved) { w.close(); slMsg('Browser storage is full. Cannot open the sheet.', '#dc2626'); return; }
-      w.location.href = location.origin + SL.PRINT_URL + encodeURIComponent(job.key);
-      slWatch(w, job);
-      slMsg('Opening ' + name + '…');
-      slEdit = '';
-      // Sẵn list kế tiếp CÙNG NGÀY (bỏ ô tìm, không thì tìm «74» sẽ nhảy sang list 74 của hôm trước). Hết ngày thì đứng yên.
-      slQ('find').value = ''; slFill();
-      var sel = slQ('list'), nx = null, day = /-\d{4}-/.exec(name);
-      for (var o = 0; o < sel.options.length - 1; o++) if (sel.options[o].value === name) nx = sel.options[o + 1].value;
-      sel.value = nx && day && nx.indexOf(day[0]) >= 0 ? nx : name;
-      slInfo();
+      var p = slCompare(orders, res, more);
+      p.name = name; p.at = Date.now(); p.total = orders.length; p.last = orders[orders.length - 1][0];
+      p.picker = slQ('list').value === name ? slQ('picker').value.trim() : (slData.people[name] || {}).picker || '';
+      p.packer = slQ('list').value === name ? slQ('packer').value.trim() : (slData.people[name] || {}).packer || '';
+      if (!p.lines.length && !p.done.length && p.todo.length) { slOpen(w, p, false); return; }
+      w.close();
+      slPlan = p; slReport(p);
     }).catch(function (e) {
       try { w.close(); } catch (e3) {}
-      slMsg('Could not print ' + name + ': ' + e.message, '#dc2626');
+      slMsg('NOT PRINTED: ' + name + '\n' + e.message, '#dc2626');
     }).then(function () { mpBusy = slBusy = false; slBtnState(); mpRefresh(); });
+  }
+
+  function slReport(p) {
+    var box = slQ('check'), nTodo = p.todo.length, nDone = p.done.length, tabs = [], k;
+    for (k in p.tabs) if (Object.prototype.hasOwnProperty.call(p.tabs, k)) tabs.push(k + ' ' + p.tabs[k]);
+    if (p.dead.length) tabs.push('Cannot print ' + p.dead.length);
+    box.innerHTML = '';
+    box.appendChild(mpEl('div', 'font-weight:700;font-size:15px;color:#dc2626', 'NOT PRINTED YET. Please check:'));
+    box.appendChild(mpEl('div', 'font-weight:600', escapeHtml('File: ' + p.total + ' orders. BigSeller: ' + (tabs.join(' · ') || 'none'))));
+    var ls = mpEl('div', 'max-height:150px;overflow:auto;font-size:12px;margin-top:4px;white-space:pre-wrap');
+    ls.textContent = (nDone ? [nDone + ' orders are already shipped.'] : []).concat(p.lines).map(function (x) { return '• ' + x; }).join('\n');
+    box.appendChild(ls);
+    function btn(key, label, withDone, color) {
+      var b = mpButton(label, true);
+      b.style.cssText += ';background:' + color + ';border-color:' + color + ';font-size:15px;padding:8px 12px';
+      b.setAttribute('data-sl', key);
+      b.addEventListener('click', function () {
+        if (slBusy || mpBusy || slPlan !== p) return;
+        if (Date.now() - p.at > SL.PLAN_MS) { slPrint(); return; }
+        p.picker = slQ('picker').value.trim(); p.packer = slQ('packer').value.trim();
+        var w = slTab(); if (w) slOpen(w, p, withDone);
+      });
+      box.appendChild(b);
+    }
+    if (nTodo) btn('go-todo', 'Print ' + nTodo + (nDone ? ' not shipped' : ' orders'), false, '#dc2626');
+    if (nDone) btn('go-all', nTodo ? 'Print all ' + (nTodo + nDone) : 'Print ' + nDone + ' shipped orders again', true, '#b45309');
+    slMsg(nTodo + nDone ? '' : 'Nothing to print for ' + p.name + '.', '#dc2626');
+  }
+
+  function slOpen(w, p, withDone) {
+    var use = withDone ? p.todo.concat(p.done) : p.todo, ids = [], seen = {}, items = 0, combo = false, i, k, notes = [];
+    for (i = 0; i < use.length; i++) { items += use[i].qty; combo = combo || use[i].combo; for (k = 0; k < use[i].ids.length; k++) if (!seen[use[i].ids[k]]) { seen[use[i].ids[k]] = 1; ids.push(use[i].ids[k]); } }
+    if (p.done.length) notes.push(p.done.length + ' orders already shipped' + (withDone ? ' (on this sheet)' : ' (not on this sheet)'));
+    if (p.dead.length) notes.push('Not on this sheet: ' + p.dead.map(function (x) { return x[0] + ' (' + x[1] + ')'; }).join(', '));
+    if (p.diff.length) notes.push('Products differ from the Pickup file: ' + p.diff.map(function (x) { return x[0]; }).join(', '));
+    if (p.lines.length > p.dead.length + p.diff.length) notes.push.apply(notes, p.lines.slice(p.dead.length + p.diff.length));
+    var job = { name: p.name, picker: p.picker, packer: p.packer, total: p.total, found: use.length, last: p.last, auto: slQ('auto').checked,
+      packages: ids.length, items: items, combo: combo, notes: notes, key: SL.KEY_PREFIX + Date.now() + '-phmp' };
+    var v = ids.join(','), saved = false;
+    // sessionStorage của tab in là đủ (thử thật 28/12) → không làm đầy thêm localStorage của BigSeller.
+    try { w.sessionStorage.setItem(job.key, v); saved = true; } catch (e1) {}
+    if (!saved) { try { localStorage.setItem(job.key, v); saved = true; } catch (e2) {} }
+    if (!saved) { w.close(); slMsg('NOT PRINTED: browser storage is full.', '#dc2626'); return; }
+    w.location.href = location.origin + SL.PRINT_URL + encodeURIComponent(job.key);
+    slWatch(w, job);
+    slPlanClear();
+    slMsg('Opening ' + job.name + '…');
+    slEdit = '';
+    // Sẵn list kế tiếp CÙNG NGÀY (bỏ ô tìm, không thì tìm «74» sẽ nhảy sang list 74 của hôm trước). Hết ngày thì đứng yên.
+    slQ('find').value = ''; slFill();
+    var sel = slQ('list'), nx = null, day = /-\d{4}-/.exec(job.name);
+    for (var o = 0; o < sel.options.length - 1; o++) if (sel.options[o].value === job.name) nx = sel.options[o + 1].value;
+    sel.value = nx && day && nx.indexOf(day[0]) >= 0 ? nx : job.name;
+    slInfo();
   }
 
   function slBuild() {
@@ -1013,7 +1152,8 @@
       '<div data-sl="info" style="font-size:12px;color:#333;margin-top:2px"></div>' +
       '<div style="display:flex;gap:8px;margin-top:4px"><label style="flex:1">Picker<input data-sl="picker" style="' + inp + '"></label>' +
       '<label style="flex:1">Packer<input data-sl="packer" style="' + inp + '"></label></div>' +
-      '<div data-sl="btns"></div></div>' +
+      '<div data-sl="btns"></div>' +
+      '<div data-sl="check" style="display:none;margin-top:8px;padding:8px;border:2px solid #dc2626;border-radius:6px;background:#fef2f2"></div></div>' +
       '<div data-sl="msg" style="margin-top:6px;white-space:pre-wrap;font-weight:600"></div>' +
       '<div data-sl="filebox" style="margin-top:8px;border-top:1px solid #e5e7eb;padding-top:6px;font-size:12px"><span data-sl="file" style="color:#0f766e"></span>' +
       '<span data-sl="refresh" style="' + lnk + '">Refresh</span><span data-sl="change" style="' + lnk + '">New file</span>' +
@@ -1030,12 +1170,15 @@
     var bc = mpButton('Save', true);
     slQ('refresh').addEventListener('click', slLoad);
     slQ('change').addEventListener('click', function () { slQ('linkbox').style.display = 'block'; slQ('link').focus(); });
-    slQ('link').addEventListener('input', function () { if (/\/spreadsheets\/d\/[\w-]{20,}/.test(this.value)) slLoad(); });   // dán link là đọc luôn
+    slQ('link').addEventListener('input', function () { if (!this.value.trim()) return;
+      if (/\/spreadsheets\/d\/[\w-]{20,}/.test(this.value)) slLoad();       // dán link là đọc luôn
+      else slMsg('This is not a Google Sheet link.' + (slData.file ? '\nStill using: ' + slData.file : ''), '#dc2626');
+    });
     slQ('find').addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && !ev.isComposing) slPrint(); });
     slQ('picker').addEventListener('input', function () { slEdit = slQ('list').value; });
     slQ('packer').addEventListener('input', function () { slEdit = slQ('list').value; });
     slQ('connbtn').appendChild(bc); bc.addEventListener('click', slConnSet);
-    slQ('find').addEventListener('input', function () { slArm = null; slFill(); });
+    slQ('find').addEventListener('input', function () { slPlanClear(); slFill(); });
     document.body.appendChild(slBtn);
     document.body.appendChild(slBox);
     slBtn.addEventListener('click', function () {
@@ -1052,7 +1195,7 @@
       ev.preventDefault(); slAdd(t);
     });
     slQ('txt').addEventListener('change', function () { if (this.value.trim()) { slAdd(this.value); this.value = ''; } });
-    slQ('list').addEventListener('change', function () { slArm = null; slEdit = ''; slInfo(); });
+    slQ('list').addEventListener('change', function () { slPlanClear(); slEdit = ''; slInfo(); });
     b.addEventListener('click', slPrint);
     try { var old = JSON.parse(sessionStorage.getItem(SL.DATA_KEY) || 'null'); if (old && old.lists && old.people) slData = old; } catch (e) {}
     slFill();
