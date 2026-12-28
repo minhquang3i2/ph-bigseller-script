@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.7
+// @version      3.8
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.7';
+  var VERSION = '3.8';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -703,6 +703,7 @@
     PICKUP_GAP: 21,                  // cột AB cách cột G 21 cột
     LINK_RE: /#phcode=([\w-]{20,})\.(\w{16,})/,   // link cài đặt: …/web/order/index.htm#phcode=<mã triển khai>.<khoá>
     INST_RE: /^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)\/[\w.-]+\.user\.js\?k=(\w{16,})$/,   // 3.7: link riêng «cài + nối» trong một lần
+    NAME_W: 64, SIDE_W: 30, NAME_MAX: 20,   // % bề ngang tờ in: tên list bên trái, cột người nhặt bên phải, cỡ chữ tối đa
     READ_MAX_MS: 60000,
     STAMP_EVERY_MS: 400,
     PLAN_MS: 180000,                 // kết quả kiểm quá 3 phút thì phải kiểm lại
@@ -956,6 +957,23 @@
     return p;
   }
 
+  // 3.8: tờ in ra giấy 4x6 inch → mọi cỡ chữ tính theo bề ngang khung (cqw = 1% bề ngang), giấy nào cũng to như nhau.
+  // Cỡ chữ lớn nhất để một dòng nằm gọn trong «width» % bề ngang, không quá «max».
+  function slFit(doc, text, width, max) {
+    var g = doc.createElement('canvas').getContext('2d');
+    g.font = '700 100px Arial,Helvetica,sans-serif';
+    return Math.floor(Math.min(max, width / g.measureText(text).width * 100) * 10) / 10;
+  }
+  // Tên list tách 2 dòng ở dấu «-» nào cho chữ to nhất (SL-1228-79 → «SL-1228-» / «79»; SL-LATE-1228-01 → «SL-LATE-» / «1228-01»).
+  function slNameRows(doc, name) {
+    var best = [[name, slFit(doc, name, SL.NAME_W, SL.NAME_MAX)]], min = best[0][1];
+    for (var i = name.indexOf('-'); i >= 0; i = name.indexOf('-', i + 1)) {
+      if (i === name.length - 1) break;
+      var a = name.slice(0, i + 1), b = name.slice(i + 1), x = slFit(doc, a, SL.NAME_W, SL.NAME_MAX), y = slFit(doc, b, SL.NAME_W, SL.NAME_MAX);
+      if (Math.min(x, y) >= min) { min = Math.min(x, y); best = [[a, x], [b, y]]; }
+    }
+    return best;
+  }
   // Khung tên list, chèn trên cùng tờ in. Gọi lại nhiều lần vẫn chỉ có 1 khung (F5 trang in thì chèn lại).
   function slStamp(doc, job) {
     var head = doc.querySelector('.print_group .print_head') || doc.querySelector('.print_group');
@@ -963,13 +981,21 @@
     if (!doc.querySelector('[data-bssg="sl-stamp"]')) {
       var d = doc.createElement('div');
       d.setAttribute('data-bssg', 'sl-stamp');
-      d.style.cssText = 'border:2px solid #000;padding:4px 8px;margin-bottom:8px;color:#000;font:14px/1.4 ' + FONT;
-      d.innerHTML = '<div style="font-size:30px;font-weight:700;line-height:1.2">' + escapeHtml(job.name) + '</div>' +
-        '<div>Picker: <b>' + escapeHtml(job.picker || '__________') + '</b> &nbsp;&nbsp; Packer: <b>' + escapeHtml(job.packer || '__________') + '</b></div>' +
-        '<div>Orders: <b>' + job.found + '</b>' + (job.found !== job.total ? ' of ' + job.total + ' in the list' : '') +
-        ' &nbsp;&nbsp; Last tracking: <b>' + escapeHtml(job.last) + '</b></div>' +
-        (job.notes.length ? '<div>' + job.notes.map(escapeHtml).join('<br>') + '</div>' : '<div>Checked: same as the Pickup file.</div>');
+      d.style.cssText = 'container-type:inline-size;border:2px solid #000;margin-bottom:8px;color:#000;overflow:hidden;font-family:Arial,Helvetica,sans-serif;line-height:1.25';
+      var rows = slNameRows(doc, job.name), big = '', side = '';
+      for (var r = 0; r < rows.length; r++) big += '<div style="font-size:' + rows[r][1] + 'cqw;font-weight:700;line-height:1;white-space:nowrap">' + escapeHtml(rows[r][0]) + '</div>';
+      var info = [['Picker', job.picker || '__________'], ['Packer', job.packer || '__________'], ['Orders', job.found + (job.found !== job.total ? ' of ' + job.total : '')], ['Last tracking', job.last]];
+      for (r = 0; r < info.length; r++) side += '<div style="font-size:2.6cqw">' + info[r][0] + ': </div><div style="font-size:' + (r < 3 ? 3.6 : slFit(doc, info[r][1], SL.SIDE_W, 3.6)) + 'cqw;font-weight:700;line-height:1.1;margin-bottom:.8cqw;overflow-wrap:anywhere">' + escapeHtml(info[r][1]) + ' </div>';
+      d.innerHTML = '<div style="display:flex;align-items:center;justify-content:space-between;padding:1cqw 1.5cqw">' +
+        '<div data-bssg="sl-name">' + big + '</div><div style="width:' + SL.SIDE_W + 'cqw;flex:none">' + side + '</div></div>' +
+        '<div style="font-size:2.9cqw;padding:.5cqw 1.5cqw 1cqw;overflow-wrap:anywhere">' + (job.notes.length ? job.notes.map(escapeHtml).join('<br>') : 'Checked: same as the Pickup file.') + '</div>';
       head.insertBefore(d, head.firstChild);
+      // Tờ BigSeller rộng cố định 210mm, bảng hàng 771px: in giấy 4 inch bị cắt bên phải (mất cả cột Qty).
+      // Giấy hẹp thì thu cả tờ cho vừa bề ngang, từng nấc 2mm (không dàn lại dòng vì cột rộng cố định). Giấy A4 giữ nguyên.
+      var css = doc.createElement('style'), fit = '';
+      for (var mm = 160; mm >= 50; mm -= 2) fit += '@media print and (max-width:' + mm + 'mm){.print_group{zoom:' + ((mm - 2) / 210).toFixed(3) + '}}';
+      css.textContent = fit;
+      doc.head.appendChild(css);
       doc.title = job.name;
     }
     var els = head.querySelectorAll('div,span,p');
@@ -1013,7 +1039,7 @@
         if (job.bad && !doc.querySelector('[data-bssg="sl-stop"]') && doc.querySelector('[data-bssg="sl-stamp"]')) {
           var x = doc.createElement('div');
           x.setAttribute('data-bssg', 'sl-stop');
-          x.style.cssText = 'background:#dc2626;color:#fff;font:700 20px ' + FONT + ';padding:8px;margin-bottom:8px';
+          x.style.cssText = 'background:#dc2626;color:#fff;font-size:5cqw;font-weight:700;padding:1cqw 1.5cqw';
           x.textContent = 'STOP: ' + job.bad;
           doc.querySelector('[data-bssg="sl-stamp"]').insertBefore(x, doc.querySelector('[data-bssg="sl-stamp"]').firstChild);
         }

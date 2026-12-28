@@ -67,6 +67,11 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   check('picker tự điền', (await p.inputValue('[data-sl="picker"]')) === 'Pick <b>A</b>');
   let w = await print(); await w.waitForTimeout(1200);
   const st = await stamp(w);
+  // 3.8: tên list to, không tràn; giấy 4 inch không bị cắt bên phải
+  const nm = await w.evaluate(() => { const s = document.querySelector('[data-bssg="sl-stamp"]'), n = s.querySelector('[data-bssg="sl-name"]'); return { ratio: n.offsetWidth / s.offsetWidth, px: parseFloat(getComputedStyle(n.lastChild).fontSize) / s.offsetWidth, rows: n.children.length, over: s.scrollWidth - s.clientWidth }; });
+  check('tên list chiếm bên trái, chữ to, không tràn', nm.rows === 2 && nm.px > 0.12 && nm.ratio < 0.68 && nm.over <= 0, JSON.stringify(nm));
+  for (const [wmm, name] of [[101.6, '4 inch'], [210, 'A4']]) { await w.setViewportSize({ width: Math.round(wmm / 25.4 * 96), height: 576 }); await w.emulateMedia({ media: 'print' }); const r = await w.evaluate(() => { const g = document.querySelector('.print_group'); g.style.width = '210mm'; g.style.margin = 0; return g.getBoundingClientRect().width * (g.currentCSSZoom && g.getBoundingClientRect().width > innerWidth + 1 ? g.currentCSSZoom : 1) / innerWidth; }); check('giấy ' + name + ': vừa bề ngang', r <= 1.01 && r > 0.9, r); }
+  await w.emulateMedia({ media: null }); await w.setViewportSize({ width: 1366, height: 900 });
   check('khung có tên list, picker, packer, last tracking', /SL-1228-9/.test(st) && st.includes('Pick <b>A</b>') && /Packer A/.test(st) && st.includes(tr(99)), st);
   const ids = (await w.$eval('.q', e => e.textContent)).split(',').map(Number);
   check('đúng 100 đơn của list', ids.length === 100 && ids.every((x, i) => x === 1000 + i));
