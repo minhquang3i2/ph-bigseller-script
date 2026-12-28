@@ -1818,6 +1818,7 @@
     return Promise.all([psPrinters(), psHasHelper()]).then(function (x) {
       var a = x[0].filter(function (n) { return n !== PS.EXPORT; });
       psQ('mode').textContent = x[1] ? 'Fast mode: printers work at the same time.' : 'One list at a time (sticker helper is not running).';
+      if (!psGet(PS.TITLE_KEY)) psQ('title').checked = !!x[1];      // có helper thì mặc định in sticker tiêu đề (không có thì Chrome sẽ hiện hộp in)
       sel.innerHTML = '';
       if (!keep || a.indexOf(keep) < 0) { sel.appendChild(mpEl('option', '', 'Choose printer')); sel.firstChild.value = ''; if (keep) psMsg('Printer not found: ' + keep + '. Choose the printer.'); }
       a.forEach(function (n) { var o = document.createElement('option'); o.value = o.textContent = n; sel.appendChild(o); });
