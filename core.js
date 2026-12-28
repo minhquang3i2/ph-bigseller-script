@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.4
+// @version      5.5
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.4';
+  var VERSION = '5.5';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -238,7 +238,7 @@
     if (Date.now() - lastInput <= 180000) return false;
     // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
     if (mpBusy || slBusy || slWait || slPlan || mpFound) return false;
-    if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
+    if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.state === 'look' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
     if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
     var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
     for (var i = 0; i < md.length; i++) if (md[i].getClientRects().length) return false;
@@ -1549,7 +1549,7 @@
   var PS = {
     LOG_URL: '/api/v1/order/operate/log.json', REAL: /^auto mark .*label printed/i, LOG_WAIT_MS: 700, DONE_KEY: 'bssg_ps_done_v1',
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
-    SLOT_KEY: 'bssg_ps_slots', WAS_KEY: 'bssg_ps_was', BACK_MS: 1500, COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
+    SLOT_KEY: 'bssg_ps_slots', WAS_KEY: 'bssg_ps_was', BACK_MS: 1500, COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, CONFIRM: true, AGAIN_MS: 5000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
     OPEN_MS: 4000, REPLY_MS: 10000, QUIET_MS: 60000,      // im lặng 60 giây khi đang in = coi như đứt
     BUSY_EVERY_MS: 3000, BUSY_MAX_MS: 1200000, TITLE_WAIT_MS: 1500
   };
@@ -1672,6 +1672,11 @@
     throw psAsk(now.length || names.length > 1 ? 'Which list?' : 'This list is not for today. Print it?', names.slice(0, 6).map(function (n) { return ['Print ' + n, { text: n.toUpperCase() }]; }));
   }
   // Trả { name, sl, ids theo thứ tự in, rows }
+  // Chữ gõ tay → tên list. Không thấy list hôm nay thì đọc lại file một lần: list có thể vừa mới thêm.
+  function psFind1(job) {
+    function today() { var a = slAsk(job.text); return Object.keys(slData.lists).some(function (n) { return n.toUpperCase() === job.text || (slDay(n) === 0 && slHit(n, job.text, a) && (!a || a.late || !/LATE/.test(n))); }); }
+    return psFresh().then(function () { return !today() && slConn() && Date.now() - (slData.at || 0) > PS.AGAIN_MS ? slLoad() : null; }).then(function () { return psPick(job); });
+  }
   function psFind(job) {
     if (/^SL\d{8,}$/.test(job.text)) {
       return mpPostRetry(PS.SL_URL, 'packingListNo=' + encodeURIComponent(job.text), true).then(function (j) {
@@ -1680,8 +1685,8 @@
         return { sl: job.text, name: '', rows: a, ids: a.map(function (x) { return x.id; }) };
       });
     }
-    return psFresh().then(function () {
-      var name = psPick(job); job.name = name; psDraw();
+    return psFind1(job).then(function (name) {
+      job.name = name; psDraw();
       return (slConn() && slData.file ? slRead({ list: name }) : Promise.resolve(null)).then(function (j) {
         if (j && j.file !== slData.file) throw new Error('The Pickup file was changed. Open Summary list, press Refresh, then try again.');
         var tr = j && j.orders ? j.orders.map(function (o) { return o[0]; }) : slData.lists[name].slice();
@@ -1965,15 +1970,33 @@
     if (psMany()) { if (document.activeElement && psBox.contains(document.activeElement)) document.activeElement.blur(); return; }
     var e = psBox.querySelector('[data-ps-slot] input'); if (e) e.focus();
   }
+  // Gõ số list: hiện tên list, packer, số đơn trước, Enter lần nữa mới in (gõ nhầm số là in cả tập của người khác). Tra ngay, không chờ list đang in.
+  function psTyped(i, text) {
+    var printer = psSlots()[i], job = { id: ++psSeq, text: text, printer: printer, opt: null, state: 'look', msg: 'Looking for the list…', name: '' };
+    if (!printer) { psMsg('Choose the printer first.'); return; }
+    psMsg(''); psJobs = psJobs.filter(function (j) { return !(j.printer === printer && (j.state === 'ask' || j.state === 'look')); }); psJobs.unshift(job); psDraw();
+    psFind1(job).then(function (name) {
+      if (psJobs.indexOf(job) < 0) return;
+      var who = (slData.people[name] || {}).packer; job.name = name;
+      job.ask = [['Print', { text: name }]]; psSet(job, 'Packer: ' + (who || 'no name yet') + ' · ' + slData.lists[name].length + ' orders. Press Enter to print.', 'ask');
+      setTimeout(function () { if (job.state === 'ask' && psJobs.indexOf(job) >= 0) { psJobs.splice(psJobs.indexOf(job), 1); psDraw(); } }, PS.IDLE_MS);      // người sau không bấm nhầm Enter của người trước
+    }).catch(function (e) { if (psJobs.indexOf(job) >= 0) { job.ask = e.ask || null; psSet(job, e.message, 'stop'); } });
+  }
+  function psAsked(i) { return psJobs.filter(function (j) { return j.state === 'ask' && j.printer === psSlots()[i]; })[0]; }
+  function psYes(j, a) {
+    var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k];
+    psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psHome();
+  }
   function psScan(i, text) {
     var m = /^\s*PRINTER[\s-]?(\d)\s*$/i.exec(text);
     if (m) { if (psIn(m[1] - 1)) { psMsg(''); psFocus(m[1] - 1); } else psMsg('Printer ' + m[1] + ' is not set up on this computer.'); return; }
-    if (!String(text).trim()) return;
+    if (!String(text).trim()) { var j = i === null ? null : psAsked(i); if (j) psYes(j, j.ask[0]); return; }
     if (i === null) { psMsg('Not printed. Click the box of your printer first, then scan.'); return; }
+    if (PS.CONFIRM && !/^\s*SL\d{8,}\s*$/i.test(text)) { psTyped(i, String(text).trim().toUpperCase()); return; }
     psAdd(text, null, psSlots()[i]); psHome();
   }
   function psDraw() {
-    var C = { wait: ['#475569', '#f8fafc'], run: ['#1d4ed8', '#eff6ff'], ok: ['#15803d', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
+    var C = { wait: ['#475569', '#f8fafc'], look: ['#475569', '#f8fafc'], ask: ['#1d4ed8', '#fef9c3'], run: ['#1d4ed8', '#eff6ff'], ok: ['#15803d', '#f0fdf4'], warn: ['#b45309', '#fffbeb'], stop: ['#dc2626', '#fef2f2'] };
     [].forEach.call(psBox.querySelectorAll('[data-ps-slot]'), function (col) {
       var name = psSlots()[col.getAttribute('data-ps-slot')], box = col.querySelector('[data-ps="jobs"]');
       box.innerHTML = '';
@@ -1981,9 +2004,9 @@
         var c = C[j.state], d = mpEl('div', 'border-left:6px solid ' + c[0] + ';background:' + c[1] + ';padding:7px 9px;margin-top:6px;border-radius:4px',
           '<b style="font-size:18px">' + (j.state === 'ok' ? '✓ ' : j.state === 'stop' ? 'STOP ' : '') + escapeHtml(j.name || j.text) + '</b><div style="font-size:14px;color:' + c[0] + ';font-weight:600">' + escapeHtml(j.msg) + '</div>');
         d.setAttribute('data-ps-state', j.state); d.setAttribute('data-ps-id', j.id);
-        if (j.state === 'stop' && j.ask) j.ask.forEach(function (a) {
-          var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:#dc2626;border-color:#dc2626';
-          b.addEventListener('click', function () { var o = {}, k; for (k in j.opt || {}) o[k] = j.opt[k]; for (k in a[1]) if (k !== 'text') o[k] = a[1][k]; psJobs = psJobs.filter(function (x) { return x !== j; }); psAdd(a[1].text || j.text, o, j.printer); psHome(); });
+        if ((j.state === 'stop' || j.state === 'ask') && j.ask) j.ask.forEach(function (a) {
+          var b = mpButton(a[0], true); b.style.cssText += ';margin:5px 6px 0 0;font-size:14px;padding:7px 10px;background:' + c[0] + ';border-color:' + c[0];
+          b.addEventListener('click', function () { psYes(j, a); });
           d.appendChild(b);
         });
         box.appendChild(d);
@@ -2001,7 +2024,7 @@
       d.setAttribute('data-ps-slot', i);
       var e = d.querySelector('input'), tm = 0;
       e.style.cssText = 'width:100%;box-sizing:border-box;font:700 22px ' + FONT + ';padding:12px 8px;margin-top:8px;border:3px solid ' + c + ';border-radius:6px;text-align:center;color:#111;outline:none';
-      function look() { var on = document.activeElement === e; e.placeholder = on ? 'SCAN NOW' : 'Click here'; e.style.background = on ? '#fef08a' : '#fff'; d.style.boxShadow = on ? '0 0 0 5px ' + c : 'none'; }
+      function look() { var on = document.activeElement === e; e.placeholder = on ? 'LIST NO. OR SCAN' : 'Click here'; e.style.background = on ? '#fef08a' : '#fff'; d.style.boxShadow = on ? '0 0 0 5px ' + c : 'none'; }
       function rest() { clearTimeout(tm); if (psMany()) tm = setTimeout(function () { e.value = ''; e.blur(); }, PS.IDLE_MS); }
       e.addEventListener('focus', function () { psMsg(''); look(); rest(); }); e.addEventListener('blur', function () { clearTimeout(tm); look(); });
       e.addEventListener('keydown', function (ev) { rest(); ev.stopPropagation(); if (ev.key !== 'Enter' || ev.isComposing) return; ev.preventDefault(); var t = this.value; this.value = ''; psScan(i, t); });
@@ -2041,7 +2064,7 @@
     psBox.setAttribute('data-bssg', 'ps-box');
     var pick = PS.COLORS.map(function (c, i) { return '<label style="display:block;margin-top:4px"><b style="color:' + c + '">Printer ' + (i + 1) + '</b> <select data-ps="p' + i + '" style="width:60%;font-family:inherit;font-size:14px;padding:4px"></select> <button type="button" data-ps="t' + i + '" style="font-family:inherit;font-size:13px;padding:4px 8px;cursor:pointer">Test</button></label>'; }).join('');
     psBox.innerHTML = '<div style="font-weight:700;font-size:18px">Print sticker <span style="float:right;cursor:pointer;font-size:20px" data-ps="close">&times;</span></div>' +
-      '<div style="font-size:15px;margin-bottom:6px">1. Click the box of your printer. &nbsp;2. Scan the summary list, or type the list number + Enter.</div>' +
+      '<div style="font-size:15px;margin-bottom:6px">1. Click the box of your printer. &nbsp;2. Type your list number + Enter, or scan the summary list.</div>' +
       '<div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:17px;margin:4px 0"></div><div data-ps="cols" style="display:flex;gap:10px;align-items:flex-start"></div>' +
       '<details data-ps="setup" style="margin-top:8px"><summary style="cursor:pointer">Set up printers</summary>' + pick + '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label></details>' +
       '<div data-ps="mode" style="font-size:12px;color:#555;margin-top:4px"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';

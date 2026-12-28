@@ -27,6 +27,10 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
       }
       return R(Object.assign({ ok: true }, H.jobs[u.searchParams.get('id')]));
     }
+    if (/script\.google\.com/.test(r.request().url())) {
+      const j = JSON.parse(r.request().postData()), ids = range(32, 35).map(i => tr(i - 1000));
+      return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(j.list ? { ok: true, file: 'F', orders: ids.map(t => [t]) } : { ok: true, file: 'F', lists: { ['SL-' + T + '-55']: ids.join() }, people: { ['SL-' + T + '-55']: ['ANA', 'BEN'] } }) });
+    }
     const u = r.request().url(), q = new URLSearchParams(r.request().postData() || ''), J = o => r.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
     if (/getPuidNew/.test(u)) return J({ code: 0, data: { encryptId: 'e', uid: 1 } });
     if (/orderByPackingListNo/.test(u)) return J({ code: 0, data: (SLS[q.get('packingListNo')] || []).map(i => db[i]) });
@@ -71,7 +75,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await p.click('[data-bssg="ps-btn"]'); await p.waitForFunction(() => document.querySelectorAll('[data-ps="p0"] option').length === 4);
   let cur = 0; const box = () => `[data-ps-slot="${cur}"] input`;
   const scan = async t => { await p.click(box()); await p.keyboard.type(t); await p.keyboard.press('Enter'); };
-  const idle = async () => { await p.waitForTimeout(30); await p.waitForFunction(() => !document.querySelector('[data-ps-state="wait"],[data-ps-state="run"]'), null, { timeout: 15000 }); };
+  const enter = async () => { await p.click(box()); await p.keyboard.press('Enter'); await idle(); };
+  const idle = async () => { await p.waitForTimeout(30); await p.waitForFunction(() => !document.querySelector('[data-ps-state="wait"],[data-ps-state="run"],[data-ps-state="look"]'), null, { timeout: 15000 }); };
   const top = () => p.$$eval('[data-ps-id]', a => a.sort((x, y) => y.getAttribute('data-ps-id') - x.getAttribute('data-ps-id'))[0]).then(() => p.evaluate(() => { const e = [...document.querySelectorAll('[data-ps-id]')].sort((x, y) => y.getAttribute('data-ps-id') - x.getAttribute('data-ps-id'))[0]; return e.getAttribute('data-ps-state') + '|' + e.textContent; }));
   const btn = async t => { await p.click(`[data-ps="jobs"] button:has-text("${t}")`); await idle(); };
   check('chưa cài máy in → không có khung, mở sẵn phần cài', !(await p.$('[data-ps-slot]')) && await p.isVisible('[data-ps="p0"]'));
@@ -96,10 +101,15 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await idle();
   check('xếp hàng: đủ 3 list, đúng máy, không gửi trùng', jobs.map(j => j.printer + j.ids[0]).join() === 'P21004,P11005,P31010', JSON.stringify(jobs));
   jobs.length = 0; await scan('2'); await idle();
+  check('gõ số → hiện list, packer, số đơn, chưa in', !jobs.length && new RegExp('^ask.*SL-' + T + '-2.*Packer: .*5 orders. Press Enter to print').test(await top()), await top());
+  await enter();
   check('gõ 2 → list 2 hôm nay (không phải LATE, không phải hôm qua)', jobs.length === 1 && jobs[0].ids.join() === byGoods(15, 20) && jobs[0].printer === 'P3', JSON.stringify(jobs) + await top());
-  await scan('late 2'); await idle(); check('gõ late 2', jobs.length === 2 && jobs[1].ids.join() === byGoods(20, 24));
+  await scan('late 2'); await idle(); await enter(); check('gõ late 2', jobs.length === 2 && jobs[1].ids.join() === byGoods(20, 24));
   await scan('7'); await idle(); check('list hôm qua → hỏi trước', jobs.length === 2 && /not for today/.test(await top()), await top());
   await btn('Print SL-' + Y + '-7'); check('đồng ý → in', jobs.length === 3 && jobs[2].ids.join() === byGoods(24, 28));
+  await scan('2'); await idle(); await scan('late 2'); await idle(); check('gõ số khác → thẻ cũ mất, Enter không in list cũ', (await p.$$('[data-ps-state="ask"]')).length === 1 && jobs.length === 3 && /LATE/.test(await top()), await top());
+  await p.evaluate(() => { window.__bssgPS.IDLE_MS = 60; }); await scan('2'); await idle(); await p.waitForTimeout(150); await enter(); check('không bấm Enter thì thẻ tự mất, không in', jobs.length === 3 && !(await p.$('[data-ps-state="ask"]'))); await p.evaluate(() => { window.__bssgPS.IDLE_MS = 30000; });
+  printed.clear(); await scan(Y.slice(0, 4) + '-7'); await idle(); check('gõ cả ngày → đúng list hôm qua, không hỏi lại ngày', new RegExp('^ask.*SL-' + Y + '-7').test(await top()), await top()); await enter(); check('… Enter → in', jobs.length === 4); jobs.pop();
   await scan('99'); await idle(); check('không có list', jobs.length === 3 && /List not found: 99/.test(await top()));
   await scan('SL2612289999'); await idle(); check('số SL lạ', jobs.length === 3 && /cannot find SL2612289999/.test(await top()));
   // huỷ: bỏ qua. Lý do khác: hỏi.
@@ -155,6 +165,10 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
   check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].orders.length);
+  // list vừa thêm vào file Pickup: đọc lại file rồi mới tìm
+  await p.evaluate(() => { localStorage.setItem('bssg_sl_conn_v1', 'https://script.google.com/macros/s/AKtest/exec#' + 'k'.repeat(64)); window.__bssgPS.AGAIN_MS = 0; });
+  H.on = true; printed.clear(); P.printer = 'P1'; await scan('55'); await idle(); check('list mới thêm → tự đọc lại file, thấy list và tên packer', new RegExp('SL-' + T + '-55.*Packer: ANA · 3 orders').test(await top()), await top());
+  const n5 = H.seq.length; await enter(); check('… in đúng 3 tem', H.seq.length === n5 + 1 && H.seq[n5].orders.length === 3 && H.seq[n5].name === 'SL-' + T + '-55' && H.seq[n5].title.rows[2][1] === 'ANA', await top());
   check('không gửi lệnh lạ, không lỗi trang', !bad.length && !errs, bad.join());
   await b.close(); console.log(fail ? 'FAILED ' + fail : 'PASS ALL'); process.exit(fail ? 1 : 0);
 })();
