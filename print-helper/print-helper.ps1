@@ -3,7 +3,7 @@
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
 param([int]$Port = 21420, [string]$Root = '', [string]$Flag = '', [int]$Idle = 900)
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.3'
+$VERSION = '1.4'
 $ORIGINS = @('https://www.bigseller.com', 'https://bigseller.com')
 
 $CS = @'
@@ -183,9 +183,20 @@ function ExportRoot($near) {      # near = any temp file of the plugin, so it is
   $all = Get-PSDrive -PSProvider FileSystem | ForEach-Object { foreach ($d in '', 'Program Files\', 'Program Files (x86)\') { $_.Root + $d + 'BigSeller Print Plugin\temp\batch_export' } }
   @($all | Where-Object { Test-Path -LiteralPath $_ })[0]
 }
+# Start with Windows: one line in the Run list of this Windows user, only when a manager ticks the box on the page.
+$RUN = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'; $RUNNAME = 'PH sticker helper'; $STARTER = Join-Path $PSScriptRoot 'start-helper.cmd'; $RUNLINE = 'cmd.exe /c ""' + $STARTER + '""'
+function AutoStart { [bool]((Get-ItemProperty -Path $RUN -Name $RUNNAME -ErrorAction SilentlyContinue).$RUNNAME -eq $RUNLINE) }
+function SetAutoStart($on) {
+  if (-not $on) { Remove-ItemProperty -Path $RUN -Name $RUNNAME -ErrorAction SilentlyContinue; return }
+  if (-not (Test-Path -LiteralPath $STARTER)) { throw 'start-helper is not in the same folder.' }
+  if ($RUNLINE.Length -gt 259) { throw 'The folder name is too long. Move the folder to the Desktop and try again.' }
+  if (-not (Test-Path $RUN)) { [void](New-Item -Path $RUN -Force) }
+  Set-ItemProperty -Path $RUN -Name $RUNNAME -Value $RUNLINE
+}
 function Handle($rq, $body) {
   $path = $rq.Url.AbsolutePath
-  if ($path -eq '/ping') { return @{ ok = $true; version = $VERSION; printers = @(Printers) } }
+  if ($path -eq '/ping') { return @{ ok = $true; version = $VERSION; printers = @(Printers); autostart = (AutoStart) } }
+  if ($path -eq '/autostart' -and $rq.HttpMethod -eq 'POST') { SetAutoStart ([bool]($body | ConvertFrom-Json).on); return @{ ok = $true; autostart = (AutoStart) } }
   if ($path -eq '/job') {
     $s = $jobs[[string]$rq.QueryString['id']]; if (-not $s) { return @{ ok = $false; error = 'unknown job' } }
     return @{ ok = $true; state = $s.state; done = $s.done; pages = $s.pages; error = $s.error }

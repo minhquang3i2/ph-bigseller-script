@@ -19,7 +19,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     if (/localhost:21420/.test(r.request().url())) {
       if (!H.on) return r.abort();
       const u = new URL(r.request().url()), R = o => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(o) });
-      if (u.pathname === '/ping') return R({ ok: true, version: '1.0', printers: [] });
+      if (u.pathname === '/ping') return R(Object.assign({ ok: true, version: '1.0', printers: [] }, H.auto === undefined ? {} : { autostart: H.auto }));
+      if (u.pathname === '/autostart') { if (H.autoErr) return R({ ok: false, error: H.autoErr }); H.auto = JSON.parse(r.request().postData()).on; return R({ ok: true, autostart: H.auto }); }
       if (u.pathname === '/print') {
         const j = JSON.parse(r.request().postData());
         if (!H.jobs[j.id]) { H.jobs[j.id] = { state: 'printing', done: 0, pages: j.orders.length }; H.seq.push(j); H.live++; H.max = Math.max(H.max, H.live); setTimeout(() => { H.live--; Object.assign(H.jobs[j.id], H.err ? { state: 'error', done: 2, error: H.err } : { state: 'done' }); }, 600); }
@@ -167,6 +168,14 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
   check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].orders.length);
+  // tự mở cùng Windows
+  const reopen = async () => { await p.click('[data-bssg="ps-btn"]'); await p.click('[data-bssg="ps-btn"]'); await p.waitForTimeout(150); }, auto = () => p.evaluate(() => [document.querySelector('[data-ps="autobox"]').style.display, document.querySelector('[data-ps="auto"]').checked].join());
+  await reopen(); check('helper cũ → không hiện ô tự mở', await auto() === 'none,false', await auto());
+  H.auto = false; await reopen(); check('helper 1.4 → có ô, đang tắt', await auto() === 'block,false', await auto());
+  await p.click('[data-ps="auto"]'); await p.waitForTimeout(100); check('bật tự mở', H.auto === true && await auto() === 'block,true'); await reopen(); check('mở lại khung vẫn đang bật', await auto() === 'block,true');
+  await p.screenshot({ path: '/tmp/ps_auto.png' });
+  await p.click('[data-ps="auto"]'); await p.waitForTimeout(100); check('tắt tự mở', H.auto === false && await auto() === 'block,false');
+  H.autoErr = 'Access denied'; await p.click('[data-ps="auto"]'); await p.waitForTimeout(100); check('Windows không cho → báo lỗi, ô trở về tắt', await auto() === 'block,false' && /Access denied/.test(await p.textContent('[data-ps="msg"]'))); H.autoErr = '';
   // gợi ý khi đang gõ
   const hints = () => p.$$eval('[data-ps-hint]', a => a.map(e => e.getAttribute('data-ps-hint') + (/not today/.test(e.textContent) ? '*' : '') + (/printed \d/.test(e.textContent) ? '!' : '')));
   const type = async t => { await p.click(box()); await p.keyboard.type(t); await p.waitForTimeout(30); };

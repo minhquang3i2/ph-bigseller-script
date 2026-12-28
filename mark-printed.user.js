@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.7
+// @version      5.8
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.7';
+  window.__phmpLoader = '5.8';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.7' };
+  var bundled = { v: '5.8' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.7
+// @version      5.8
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.7';
+  var VERSION = '5.8';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -2155,11 +2155,19 @@
     psHelp('/print', { id: 'card-' + i + '-' + Date.now(), printer: name, name: code, orders: [], cuts: [], title: { big: [['PRINTER', 0.12], [String(i + 1), 0.4]], rows: [['', 'Stick this on the printer']], qr: qrRows(code), code: code } })
       .then(function (j) { psMsg(j.ok ? '' : j.error); }, function () { psMsg('The sticker helper is not running on this computer.'); });
   }
+  // Helper 1.4+: ô tự mở cùng Windows. Helper cũ không có mục này thì ẩn ô. Trạng thái luôn đọc từ máy, không nhớ ở trang.
+  function psAuto(h) { var has = !!h && typeof h.autostart === 'boolean'; psQ('autobox').style.display = has ? 'block' : 'none'; if (has) psQ('auto').checked = h.autostart; }
+  function psAutoSet() {
+    var box = psQ('auto'), on = box.checked; box.disabled = true;
+    psHelp('/autostart', { on: on }).then(function (j) { if (!j.ok || j.autostart !== on) throw new Error(j.error || 'Windows did not save it.'); psMsg(''); }, function () { throw new Error('The sticker helper is not running on this computer.'); })
+      .catch(function (e) { box.checked = !on; psMsg(e.message); }).then(function () { box.disabled = false; });
+  }
   function psLoadPrinters() {
     return Promise.all([psPrinters(), psHasHelper()]).then(function (x) {
       var a = x[0].filter(function (n) { return n !== PS.EXPORT; }), s = psSlots(), off = {};
       ((x[1] && x[1].printers) || []).forEach(function (p) { off[p.name] = p.offline; });
       psQ('mode').textContent = x[1] ? 'All printers can work at the same time.' : 'One list at a time: the sticker helper is not running on this computer.';
+      psAuto(x[1]);
       if (!psGet(PS.TITLE_KEY)) psQ('title').checked = !!x[1];      // có helper thì mặc định in sticker tiêu đề (không có thì Chrome sẽ hiện hộp in)
       for (var i = 0; i < PS.COLORS.length; i++) {
         var sel = psQ('p' + i); sel.innerHTML = '<option value="">Not used</option>';
@@ -2180,11 +2188,13 @@
     psBox.innerHTML = '<div style="font-weight:700;font-size:18px">Print sticker <span style="float:right;cursor:pointer;font-size:20px" data-ps="close">&times;</span></div>' +
       '<div style="font-size:15px;margin-bottom:6px">1. Click the box of your printer. &nbsp;2. Type your list number + Enter, or scan the summary list.</div>' +
       '<div data-ps="msg" style="color:#dc2626;font-weight:700;font-size:17px;margin:4px 0"></div><div data-ps="cols" style="display:flex;gap:10px;align-items:flex-start"></div>' +
-      '<details data-ps="setup" style="margin-top:8px"><summary style="cursor:pointer">Set up printers</summary>' + pick + '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label></details>' +
+      '<details data-ps="setup" style="margin-top:8px"><summary style="cursor:pointer">Set up printers</summary>' + pick + '<label style="display:block;margin-top:6px"><input type="checkbox" data-ps="title"> Title sticker at the end</label>' +
+      '<label data-ps="autobox" style="display:none;margin-top:6px"><input type="checkbox" data-ps="auto"> Open the sticker helper when Windows starts</label></details>' +
       '<div data-ps="mode" style="font-size:12px;color:#555;margin-top:4px"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
     document.body.appendChild(psBtn); document.body.appendChild(psBox);
     psQ('title').checked = psGet(PS.TITLE_KEY) === 'on';
     psQ('title').addEventListener('change', function () { psPut(PS.TITLE_KEY, this.checked ? 'on' : 'off'); });
+    psQ('auto').addEventListener('change', psAutoSet);
     PS.COLORS.forEach(function (c, i) {
       psQ('t' + i).addEventListener('click', function (ev) { ev.preventDefault(); psCard(i); });
       psQ('p' + i).addEventListener('change', function () {
