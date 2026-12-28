@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      3.6
+// @version      3.7
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '3.6';
+  var VERSION = '3.7';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -702,6 +702,7 @@
     TRACK_RE: /^(?=.*\d)[A-Z0-9-]{8,}$/i,
     PICKUP_GAP: 21,                  // cột AB cách cột G 21 cột
     LINK_RE: /#phcode=([\w-]{20,})\.(\w{16,})/,   // link cài đặt: …/web/order/index.htm#phcode=<mã triển khai>.<khoá>
+    INST_RE: /^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)\/[\w.-]+\.user\.js\?k=(\w{16,})$/,   // 3.7: link riêng «cài + nối» trong một lần
     READ_MAX_MS: 60000,
     STAMP_EVERY_MS: 400,
     PLAN_MS: 180000,                 // kết quả kiểm quá 3 phút thì phải kiểm lại
@@ -777,6 +778,8 @@
     v = String(v || '').trim();
     var m = SL.LINK_RE.exec(v);
     if (m) v = 'https://script.google.com/macros/s/' + m[1] + '/exec#' + m[2];
+    m = SL.INST_RE.exec(v);
+    if (m) v = m[1] + '#' + m[2];
     return SL.CONN_RE.test(v) ? v : '';
   }
   function slConnSave(code) {
@@ -1144,7 +1147,7 @@
     slBox.innerHTML =
       '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Print summary list ' +
       '<span style="float:right;cursor:pointer;font-size:18px" data-sl="close">&times;</span></div>' +
-      '<div data-sl="connbox" style="display:none;background:#fef3c7;padding:8px;border-radius:6px">First time: open the setup link from your manager, or paste it here.' +
+      '<div data-sl="connbox" style="display:none;background:#fef3c7;padding:8px;border-radius:6px">First time: open the install link from your manager, or paste it here.' +
       '<input data-sl="conn" type="password" autocomplete="off" style="' + inp + '"><span data-sl="connbtn"></span></div>' +
       '<div data-sl="main">' +
       '<label style="display:block;font-weight:700">List number<input data-sl="find" autocomplete="off" placeholder="74" style="' + inp + ';font-size:22px;font-weight:700"></label>' +

@@ -8,7 +8,7 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 2. Type the list number, for example `74`.
 3. Click **PRINT**.
 
-- First time on a computer: open the setup link from your manager. Sign in to BigSeller first.
+- First time on a computer: open the install link from your manager, click Install, then open BigSeller. That is all.
 - New Pickup file: click **New file**, paste the link. Do it on one computer only.
 - The script finds orders in every BigSeller tab and compares each order with the Pickup file (order, products, quantity).
 - All the same: it prints. Something is different: **nothing is printed**, a red box shows every problem. Read it, then choose what to print.
@@ -21,4 +21,4 @@ Userscript for the BigSeller Orders page: Sort Guard, Mark printed, Summary list
 - `mark-printed.user.js` on `main` is the release. **A push to `main` goes to all computers** in about 5 to 10 minutes.
 - For each release, raise `// @version` and `var VERSION` together. Never lower them. To roll back, release the old code with a higher number.
 - Before a push, run `node test.js` and `node test_summary_list.js` (Playwright and Chromium). Both must say `PASS ALL`.
-- Never put passwords, tokens, setup links, connect codes, internal links or order data in this repo.
+- Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

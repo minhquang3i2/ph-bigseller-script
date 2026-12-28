@@ -135,6 +135,19 @@ const PACK = ['List\tNote order\tsummary list\tprint sticker\t  \tName of Picker
   await p3.goto('about:blank'); await p3.goto(O + '#phcode=' + 'B'.repeat(30) + '.' + KEY); await p3.waitForTimeout(400);
   check('link lạ không đổi được Web app', /already set up/.test(await m3()) && (await p3.evaluate(() => localStorage.bssg_sl_conn_v1)).includes(DEP));
   await p3.reload(); await p3.waitForTimeout(400); check('lần sau không hiện lại', !(await p3.isVisible('[data-bssg="sl-box"]')));
+  // 3.7: link riêng «cài + nối»: chạy đúng thân script mà Web app trả về, và ô dán cũng nhận link này
+  const c4 = await b.newContext(); await c4.route('**/*', r => /script\.google/.test(r.request().url()) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify({ ok: true, file: 'F', lists: { 'SL-1228-1': tr(0) }, people: {} }) }) : r.fulfill({ contentType: 'text/html', body: '<body></body>' }));
+  const p4 = await c4.newPage(), core = fs.readFileSync(SCRIPT, 'utf8'); await p4.goto(O); await p4.evaluate(core);
+  await p4.click('[data-bssg="sl-btn"]'); await p4.fill('[data-sl="conn"]', 'https://script.google.com/macros/s/' + DEP + '/exec/ph-mark-printed.user.js?k=' + KEY); await p4.click('[data-sl="connbtn"] *'); await p4.waitForTimeout(400);
+  check('dán link cài vào ô → nối được', /Ready. 1 lists/.test(await p4.$eval('[data-sl="msg"]', e => e.textContent)));
+  if (process.env.INSTALL_GS) {
+    const g = new Function('PropertiesService', 'ContentService', 'Logger', fs.readFileSync(process.env.INSTALL_GS, 'utf8').replace('PASTE_EXEC_URL', 'https://script.google.com/macros/s/' + DEP + '/exec') + ';return doGet;')(
+      { getScriptProperties: () => ({ getProperty: () => KEY }) }, { MimeType: {}, createTextOutput: () => ({ setMimeType() { return this; }, setContent(x) { this.t = x; return this; } }) }, {});
+    check('sai khoá → không trả script', /^\/\/ Wrong link/.test(g({ parameter: { k: 'x' } }).t) && !g({ parameter: {} }).t.includes(KEY));
+    await p4.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }); await p4.goto('about:blank'); await p4.goto(O); await p4.evaluate(core + '\n' + g({ parameter: { k: KEY } }).t);
+    await p4.click('[data-bssg="sl-btn"]'); await p4.waitForTimeout(400);
+    check('cài từ link → dùng được luôn', /Ready. 1 lists/.test(await p4.$eval('[data-sl="msg"]', e => e.textContent)) && !(await p4.isVisible('[data-sl="conn"]')), await p4.$eval('[data-bssg="sl-box"]', e => e.innerText));
+  }
   // 3.6: đối chiếu hai chiều, mọi tab
   gsMode = ''; const sel2 = async n => { await p2.fill('[data-sl="find"]', ''); await p2.selectOption('[data-sl="list"]', n); };
   const I = (...a) => a.map(x => ({ varSku: x[0], quantity: x[1] }));
