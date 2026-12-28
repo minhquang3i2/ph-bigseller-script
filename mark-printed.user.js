@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.3
+// @version      5.4
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.3';
+  window.__phmpLoader = '5.4';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.3' };
+  var bundled = { v: '5.4' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.3
+// @version      5.4
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.3';
+  var VERSION = '5.4';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1683,10 +1683,10 @@
     good.forEach(function (x, i) { if (is[x.orderId] && !(i === good.length - 1 && psTitleOn())) out.push(i); });
     return out;
   }
-  function psPaper(job, f, good) {
+  function psPaper(job, f, good, near) {
     var id = job.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), n = 0;
     function lost() { var e = new Error('The sticker helper stopped.'); e.unsure = true; return e; }
-    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, orders: good.map(function (x) { return x.platformOrderId; }), cuts: psCuts(job, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
+    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, orders: good.map(function (x) { return x.platformOrderId; }), near: near, cuts: psCuts(job, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
     return send().then(function (j) {
       if (!j.ok) throw new Error('NOT ON PAPER: ' + j.error);
       var miss = 0;
@@ -1937,6 +1937,7 @@
     }).then(function (r) {
       if (r.err) { var e = new Error(r.err + ' of ' + good.length + ' stickers did not print.'); e.unsure = true; e.done = r.files.map(function (x) { return x.orderId; }); throw e; }
       // Plugin tự đánh dấu «đã in» ngay khi xuất xong PDF → từ đây lỗi gì cũng phải báo rõ là CHƯA ra giấy.
+      job.near = String((r.files[0] || {}).localFile || '');      // cho helper biết plugin cài ở đâu trên máy này
       if (helper && r.files.length !== good.length) throw new Error('NOT ON PAPER: some sticker files are missing. Scan again and print all.');
       // Plugin tự đánh dấu «đã in». Chỉ đánh dấu hộ đơn nào plugin báo chưa đánh dấu được, đánh thêm nữa thì BigSeller đếm thành in 2 lần.
       var need = r.files.filter(function (x) { return !x.markSuccess; }).map(function (x) { return x.orderId; });
@@ -1948,7 +1949,7 @@
       if (!helper) return psFinish(warn);
       // Plugin đã rảnh: cho list kế tiếp chạy, phần ra giấy tự chạy riêng theo từng máy in.
       psSet(job, 'Sending to the printer…');
-      job.paper = psPaper(job, f, good).then(function () { psLogAdd(job, good.length); psSet(job, psDoneText() + warn, warn ? 'warn' : 'ok'); }, function (e) {
+      job.paper = psPaper(job, f, good, job.near).then(function () { psLogAdd(job, good.length); psSet(job, psDoneText() + warn, warn ? 'warn' : 'ok'); }, function (e) {
         job.ask = [['Print all ' + good.length + ' again', { again: true, some: true }]];
         psSet(job, e.message + (e.unsure ? ' Count the stickers and check the printer.' : ''), 'stop');
       });

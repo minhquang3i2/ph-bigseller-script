@@ -3,7 +3,7 @@
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
 param([int]$Port = 21420, [string]$Root = '')
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.0'
+$VERSION = '1.1'
 $ORIGINS = @('https://www.bigseller.com', 'https://bigseller.com')
 
 $CS = @'
@@ -175,8 +175,9 @@ function Printers {      # asking Windows takes 1-2 seconds, so keep the answer 
   if (((Get-Date) - $seen.at).TotalSeconds -gt 15) { $seen.list = @(Get-CimInstance Win32_Printer | ForEach-Object { @{ name = $_.Name; offline = [bool]$_.WorkOffline } }); $seen.at = Get-Date }
   $seen.list
 }
-function ExportRoot {
+function ExportRoot($near) {      # near = any temp file of the plugin, so it is found wherever it is installed
   if ($Root) { return $Root }
+  if (([string]$near).Replace('/', '\') -match '^([A-Za-z]:\\(?:[^\\]+\\)*?temp)\\') { $d = $Matches[1] + '\batch_export'; if (Test-Path -LiteralPath $d) { return $d } }
   $all = Get-PSDrive -PSProvider FileSystem | ForEach-Object { foreach ($d in '', 'Program Files\', 'Program Files (x86)\') { $_.Root + $d + 'BigSeller Print Plugin\temp\batch_export' } }
   @($all | Where-Object { Test-Path -LiteralPath $_ })[0]
 }
@@ -193,7 +194,7 @@ function Handle($rq, $body) {
     if ($jobs[$id]) { return @{ ok = $true; again = $true } }                 # asked twice: never print twice
     if (-not (Printers | Where-Object { $_.name -eq $j.printer })) { return @{ ok = $false; error = "Printer not found: $($j.printer)" } }
     $orders = @($j.orders | Where-Object { $_ } | ForEach-Object { [string]$_ }); $exportRoot = ''
-    if ($orders.Count) { $exportRoot = ExportRoot; if (-not $exportRoot) { return @{ ok = $false; error = 'BigSeller plugin export folder not found' } } }
+    if ($orders.Count) { $exportRoot = ExportRoot $j.near; if (-not $exportRoot) { return @{ ok = $false; error = 'BigSeller plugin export folder not found' } } }
     $q = Line ([string]$j.printer)                                            # before the id is saved, so a failure can be sent again
     $jobs[$id] = [hashtable]::Synchronized(@{ state = 'waiting'; done = 0; pages = 0; error = '' })
     $order.Enqueue($id); while ($order.Count -gt 500) { $jobs.Remove($order.Dequeue()) }

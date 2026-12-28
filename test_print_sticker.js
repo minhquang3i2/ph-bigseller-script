@@ -141,6 +141,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await p.waitForTimeout(500); await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = false; }); await p.click('[data-ps-slot="1"] input'); await p.screenshot({ path: '/tmp/ps3.png' });
   await idle();
   check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.orders.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.orders.length])));
+  check('helper: có chỗ cài plugin', H.seq.every(j => /batch|temp|pdf/i.test(j.near)), H.seq[0].near);
   check('helper: ba máy chạy cùng lúc', H.max === 3, H.max);
   check('helper: file hàng giống nhau liền nhau', H.seq[0].orders.join() === [1004, 1002, 1000, 1003, 1001].map(i => db[i].platformOrderId).join());
   check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && H.seq[0].title.qr.length === 21 && /^[01]{21}$/.test(H.seq[0].title.qr[20]) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0].join('|') === 'List: 5 orders|5 stickers' && /Printer 2$/.test(H.seq[0].title.rows[3][1]), JSON.stringify(H.seq[0].title));
