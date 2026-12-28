@@ -32,7 +32,7 @@ If the script is down: filter orders with no label printed, sort by Merchant SKU
 Works only on a computer that opened the Orders page once with `#phstickers=on` at the end. `#phstickers=off` stops it.
 
 1. Print the summary list as usual. It now has a table: sticker 1-63 is this product, 64-90 is that product. Colors and sizes of one product are next to each other, each one separate. Orders with 2 or more products come last.
-2. Click **Print stickers (Scan to Print)**, choose the document tab, choose the printer, scan the barcode of the sheet.
+2. Click **Print stickers (Scan to Print)**, choose the document tab, choose the printer, scan the QR code of the sheet.
 
 The table is right only for stickers printed this way. Stickers printed from the Orders page come out in BigSeller's own order.
 

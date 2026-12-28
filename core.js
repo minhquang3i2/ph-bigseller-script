@@ -1090,6 +1090,52 @@
     }
     return best;
   }
+  // Mã QR (anh 28/12: «mã QR vuông, không muốn barcode»). Chữ hoa, số, gạch: tối đa 16 ký tự bản 1 mức Q, 38 ký tự bản 2 mức M. Trả các dòng '0101…'.
+  function qrRows(text) {
+    var A = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:', v = text.length <= 16 ? 1 : 2, nData = v === 1 ? 13 : 28, nEc = v === 1 ? 13 : 16, size = 17 + 4 * v;
+    var bits = '', i, k, x, y, data = [], m = [], used = [];
+    function put(n, len) { for (var b = len - 1; b >= 0; b--) bits += (n >> b) & 1; }
+    if (text.length > 38) throw new Error('Too long for a QR code: ' + text);
+    put(2, 4); put(text.length, 9);
+    for (i = 0; i < text.length; i += 2) {
+      var a = A.indexOf(text[i]), c = A.indexOf(text[i + 1] || '0'); if (a < 0 || c < 0) throw new Error('Cannot make a QR code: ' + text);
+      if (i + 1 < text.length) put(a * 45 + c, 11); else put(a, 6);
+    }
+    bits += '0000'.slice(0, Math.min(4, nData * 8 - bits.length)); while (bits.length % 8) bits += '0';
+    for (i = 0; i < bits.length; i += 8) data.push(parseInt(bits.substr(i, 8), 2));
+    for (i = 0; data.length < nData; i++) data.push(i % 2 ? 17 : 236);
+    // Reed-Solomon trên GF(256)
+    var exp = [], log = []; for (i = 0, x = 1; i < 255; i++) { exp[i] = x; log[x] = i; x <<= 1; if (x > 255) x ^= 285; }
+    function mul(p, q) { return p && q ? exp[(log[p] + log[q]) % 255] : 0; }
+    var gen = [1]; for (i = 0; i < nEc; i++) { var g = gen.concat(0); for (k = 0; k < gen.length; k++) g[k + 1] ^= mul(gen[k], exp[i]); gen = g; }
+    var rem = data.concat(gen.slice(1).map(function () { return 0; }));
+    for (i = 0; i < nData; i++) { var f = rem[i]; if (f) for (k = 0; k < gen.length; k++) rem[i + k] ^= mul(gen[k], f); }
+    var all = data.concat(rem.slice(nData)).map(function (n) { return ('0000000' + n.toString(2)).slice(-8); }).join('');
+    for (y = 0; y < size; y++) { m.push([]); used.push([]); for (x = 0; x < size; x++) { m[y].push(0); used[y].push(0); } }
+    function set(px, py, on) { if (px >= 0 && py >= 0 && px < size && py < size) { m[py][px] = on ? 1 : 0; used[py][px] = 1; } }
+    [[3, 3], [size - 4, 3], [3, size - 4]].forEach(function (p) { for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++) { var d = Math.max(Math.abs(dx), Math.abs(dy)); set(p[0] + dx, p[1] + dy, d !== 2 && d !== 4); } });
+    for (i = 8; i < size - 8; i++) { set(i, 6, i % 2 === 0); set(6, i, i % 2 === 0); }
+    if (v === 2) for (y = -2; y <= 2; y++) for (x = -2; x <= 2; x++) set(18 + x, 18 + y, Math.max(Math.abs(x), Math.abs(y)) !== 1);
+    var fmt = (v === 1 ? 3 : 0) << 3, r = fmt; for (i = 0; i < 10; i++) r = (r << 1) ^ ((r >> 9) * 1335); fmt = ((fmt << 10) | r) ^ 21522;      // mặt nạ 0
+    function fb(n) { return (fmt >> n) & 1; }
+    for (i = 0; i <= 5; i++) set(8, i, fb(i)); set(8, 7, fb(6)); set(8, 8, fb(7)); set(7, 8, fb(8)); for (i = 9; i < 15; i++) set(14 - i, 8, fb(i));
+    for (i = 0; i < 8; i++) set(size - 1 - i, 8, fb(i)); for (i = 8; i < 15; i++) set(8, size - 15 + i, fb(i)); set(8, size - 8, 1);
+    for (i = 0, x = size - 1; x > 0; x -= 2) { if (x === 6) x = 5; for (k = 0; k < size; k++) for (var j = 0; j < 2; j++) { var cx = x - j, up = ((x + 1) & 2) === 0, cy = up ? size - 1 - k : k; if (!used[cy][cx]) { m[cy][cx] = (all[i++] === '1' ? 1 : 0) ^ ((cx + cy) % 2 === 0 ? 1 : 0); } } }
+    return m.map(function (row) { return row.join(''); });
+  }
+  function qrSvg(text, css) {
+    var q = qrRows(text), n = q.length, r = '';
+    q.forEach(function (row, y) { for (var x = 0; x < n; x++) if (row[x] === '1') r += '<rect x="' + x + '" y="' + y + '" width="1" height="1"/>'; });
+    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges" style="display:block;' + css + '">' + r + '</svg>';
+  }
+  // BigSeller vẽ mã vạch dài của số SL → ẩn đi, thay bằng QR cùng nội dung. Không thấy mã vạch hay số SL thì để nguyên tờ của BigSeller.
+  function slQr(head, sl) {
+    var c = head.querySelector('canvas'), d;
+    if (!c || !sl || head.querySelector('[data-bssg="sl-qr"]')) return;
+    d = head.ownerDocument.createElement('div'); d.setAttribute('data-bssg', 'sl-qr'); d.style.cssText = 'padding:14px 14px 8px;display:inline-block;background:#fff';
+    d.innerHTML = qrSvg(sl, 'width:168px;height:168px');
+    c.style.display = 'none'; c.parentNode.insertBefore(d, c);
+  }
   // Khung tên list, chèn trên cùng tờ in. Gọi lại nhiều lần vẫn chỉ có 1 khung (F5 trang in thì chèn lại).
   function slStamp(doc, job) {
     var head = doc.querySelector('.print_group .print_head') || doc.querySelector('.print_group');
@@ -1116,7 +1162,7 @@
     }
     var els = head.querySelectorAll('div,span,p');
     for (var i = 0; i < els.length; i++) {
-      if (!els[i].children.length && /^SL\d{8,}$/.test((els[i].textContent || '').trim())) return els[i].textContent.trim();
+      if (!els[i].children.length && /^SL\d{8,}$/.test((els[i].textContent || '').trim())) { slQr(head, els[i].textContent.trim()); return els[i].textContent.trim(); }
     }
     return '';
   }
@@ -1358,7 +1404,7 @@
     var d = doc.createElement('div');
     d.setAttribute('data-bssg', 'st-map');
     d.style.cssText = 'border-top:2px solid #000;padding:.8cqw 1.5cqw;font-size:3.4cqw;line-height:1.2';
-    d.innerHTML = '<div style="font-size:2.9cqw">Stickers in this order. Only when you scan the barcode of this sheet to print them:</div>' + job.map.map(function (x) {
+    d.innerHTML = '<div style="font-size:2.9cqw">Stickers in this order. Only when you scan the QR code of this sheet to print them:</div>' + job.map.map(function (x) {
       return '<div style="display:flex;gap:2cqw;break-inside:avoid"><b style="flex:0 0 17cqw">' + x[0] + (x[1] > x[0] ? '-' + x[1] : '') + '</b><span style="flex:1;min-width:0;overflow-wrap:anywhere">' + escapeHtml(x[2].length > 70 ? x[2].slice(0, 69) + '…' : x[2]) + '</span><b style="flex:none">' + (x[1] - x[0] + 1) + '</b></div>';
     }).join('');
     st.appendChild(d);
@@ -1544,26 +1590,17 @@
     return fetch(PS.HELPER + path, body ? { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(body) } : {}).then(function (r) { return r.json(); });
   }
   function psHasHelper() { return psHelp('/ping').then(function (j) { return j && j.ok ? j : null; }, function () { return null; }); }
-  // Chỗ xé: tem cuối của mỗi nhóm sản phẩm (cùng cách chia với bảng số sticker: nhóm từ ST.MIN đơn liền nhau, hàng lẻ một nhóm, đơn nhiều sản phẩm một nhóm).
-  // Trả số thứ tự tem (từ 0) cần kẻ vạch ở đáy. Tem cuối cùng không cần, vì sau nó là sticker tiêu đề.
-  function psCuts(f, good) {
-    var row = {}, runs = [], cuts = [], n = 0;
-    f.rows.forEach(function (r) { row[r.id] = r; });
-    good.forEach(function (x) {
-      var ks = Object.keys(row[x.orderId] ? stGoods([row[x.orderId]]) : {}).sort(), key = ks.join('\n'), last = runs[runs.length - 1];
-      if (last && last.key === key) last.n++; else runs.push({ key: key, n: 1, kinds: ks.length });
-    });
-    runs.forEach(function (r, i) {
-      r.label = r.n >= ST.MIN ? 'g' + i : r.kinds === 1 ? 'one' : r.kinds ? 'mix' : 'none';
-      if (i && runs[i - 1].label !== r.label) cuts.push(n - 1);
-      n += r.n;
-    });
-    return cuts;
+  // Vạch xé ở đáy tem cuối mỗi tập (ST.plan). Có sticker tiêu đề thì tem cuối list không cần vạch, để tiêu đề dính liền với tập cuối.
+  function psCuts(job, good) {
+    var is = {}, out = [];
+    job.cuts.forEach(function (x) { is[x] = 1; });
+    good.forEach(function (x, i) { if (is[x.orderId] && !(i === good.length - 1 && psTitleOn())) out.push(i); });
+    return out;
   }
   function psPaper(job, f, good, files) {
     var id = job.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), n = 0;
     function lost() { var e = new Error('The sticker helper stopped.'); e.unsure = true; return e; }
-    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, files: files, cuts: psCuts(f, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
+    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, files: files, cuts: psCuts(job, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
     return send().then(function (j) {
       if (!j.ok) throw new Error('NOT ON PAPER: ' + j.error);
       var miss = 0;
@@ -1625,7 +1662,7 @@
   function psPick(job) {               // chữ gõ tay → một tên list, không chắc thì hỏi
     var q = job.text, ask = slAsk(q), names = Object.keys(slData.lists), full = names.filter(function (n) { return n.toUpperCase() === q; });
     if (full.length) return full[0];
-    if (!names.length) throw new Error('No lists here yet. Open Summary list and read the Pickup file, or scan the barcode.');
+    if (!names.length) throw new Error('No lists here yet. Open Summary list and read the Pickup file, or scan the QR code.');
     names = slOrder(ask && !ask.no ? [] : names.filter(function (n) { return slHit(n, q, ask) && (!ask || ask.late || !/LATE/.test(n)); }), false);
     if (!names.length) throw new Error('List not found: ' + q);
     var now = names.filter(function (n) { return slDay(n) === 0; });
@@ -1651,7 +1688,6 @@
         return mpLookupNow(tr).then(function (res) {
           var use = [], miss = [];
           tr.forEach(function (t) { var ids = res.all[String(t).toUpperCase()] || res.all[t] || []; if (ids.length) use.push({ t: t, rows: ids.map(function (i) { return res.rows[i]; }), ids: ids }); else miss.push(t); });
-          use = stSort(use).use;      // gõ tên list: luôn xếp theo sản phẩm. Quét mã: giữ đúng thứ tự của tờ (bảng số sticker nằm trên tờ)
           var seen = {}, ids = [], rows = [];
           use.forEach(function (u) { u.ids.forEach(function (x, i) { if (!seen[x]) { seen[x] = 1; ids.push(x); rows.push(u.rows[i]); } }); });
           if (!ids.length) throw new Error('BigSeller has no orders of ' + name + '.');
@@ -1768,6 +1804,11 @@
       if (nOther && !o.some) throw psAsk('List ' + job.total + ' orders' + (canceled ? ', ' + canceled + ' canceled' : '') + '. ' + nOther + ' cannot print: ' + psWhy(other) + '.', [['Print the other ' + good.length, { some: true }]]);
       if (o.only) { only = {}; o.only.forEach(function (x) { only[x] = 1; }); good = good.filter(function (x) { return only[x.orderId]; }); }
       if (!good.length) throw new Error('Nothing left to print in ' + job.name + '.');
+      // Quét hay gõ đều in theo cùng một cách xếp: hàng giống nhau liền nhau (cùng cách với bảng số sticker trên tờ).
+      var pos = {}, can = {}, plan; good.forEach(function (x) { can[x.orderId] = x; });
+      plan = ST.plan(f.rows.filter(function (r) { return can[r.id]; }));
+      plan.ids.forEach(function (x, i) { pos[x] = i; }); job.cuts = plan.cuts;
+      good.sort(function (x, y) { return pos[x.orderId] - pos[y.orderId]; });
       if (o.again || o.only) return null;
       psSet(job, 'Checking the print history…');
       return psPaperHistory(good);
@@ -1872,26 +1913,13 @@
   function psMsg(t) { psQ('msg').textContent = t; }
   // ----- sticker tiêu đề, in sau cùng để nằm trên mặt tập tem -----
   function psTitleOn() { return psQ('title').checked; }
-  // Code 128, bộ B. Mỗi số = độ rộng 6 vạch.
-  var C128 = '212222222122222221121223121322131222122213122312132212221213221312231212112232122132122231113222123122123221223211221132221231213212223112312131311222321122321221312212322112322211212123212321232121111323131123131321112313132113132311211313231113231311112133112331132131113123113321133121313121211331231131213113213311213131311123311321331121312113312311332111314111221411431111111224111422121124121421141122141221112214112412122114122411142112142211241211221114413111241112134111111242121142121241114212124112124211411212421112421211212141214121412121111143111341131141114113114311411113411311113141114131311141411131211412211214211232';
-  function psBars(text, h) {
-    var s = psWidths(text), k, x = 0, r = '';
-    for (k = 0; k < s.length; k++) { if (k % 2 === 0) r += '<rect x="' + x + '" y="0" width="' + s[k] + '" height="' + h + '"/>'; x += Number(s[k]); }
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + x + ' ' + h + '" preserveAspectRatio="none" shape-rendering="crispEdges" style="width:100%;height:20mm;display:block">' + r + '</svg>';
-  }
-  function psWidths(text) {
-    var v = [104], sum = 104, i;
-    for (i = 0; i < text.length; i++) { var n = text.charCodeAt(i) - 32; v.push(n); sum += n * (i + 1); }
-    v.push(sum % 103);
-    return v.map(function (n) { return C128.substr(n * 6, 6); }).join('') + '2331112';
-  }
   function psNow() { var n = new Date(); function two(x) { return (x < 10 ? '0' : '') + x; } return n.getFullYear() + '-' + two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes()); }
   function psCount(job, good) { return good.length + ' stickers' + (job.opt && job.opt.only ? ' (rest)' : job.opt && job.opt.again ? ' (reprint)' : ''); }
   function psSum(job, good) { var x = job.total - good.length - (job.canceled || 0); return 'List: ' + job.total + ' orders' + (job.canceled ? ', ' + job.canceled + ' canceled' : '') + (x > 0 ? ', ' + x + ' not printed now' : ''); }
-  // Cho print-helper vẽ: big = [chữ, cao tối đa so với tờ], rows = [nhãn, chữ], bars = độ rộng từng vạch.
+  // Cho print-helper vẽ: big = [chữ, cao tối đa so với tờ], rows = [nhãn, chữ], qr = các dòng ô đen trắng.
   function psTitleData(job, f, good) {
     var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), blank = '______________';
-    return { big: cut > 0 ? [[name.slice(0, cut), 0.09], [name.slice(cut + 1), 0.2]] : [[name, 0.2]], rows: [[psSum(job, good), psCount(job, good)], ['Picker', who.picker || blank], ['Packer', who.packer || blank], ['Printed', psNow() + '  Printer ' + (psSlots().indexOf(job.printer) + 1)]], bars: psWidths(code), code: code };
+    return { big: cut > 0 ? [[name.slice(0, cut), 0.09], [name.slice(cut + 1), 0.2]] : [[name, 0.2]], rows: [[psSum(job, good), psCount(job, good)], ['Picker', who.picker || blank], ['Packer', who.packer || blank], ['Printed', psNow() + '  Printer ' + (psSlots().indexOf(job.printer) + 1)]], qr: qrRows(code), code: code };
   }
   function psTitleHtml(job, f, good) {
     var who = slData.people[f.name] || {}, code = f.sl || f.name, name = f.name || f.sl, cut = name.lastIndexOf('-'), at = psNow(), blank = '______________';
@@ -1901,7 +1929,7 @@
       '<div style="box-sizing:border-box;width:4in;height:5.95in;padding:6mm;overflow:hidden">' + (cut > 0 ? big(name.slice(0, cut), 13) + big(name.slice(cut + 1), 34) : big(name, 30)) +
       '<div style="font-size:9mm;font-weight:700;border-top:1mm solid #000;margin-top:2mm;padding-top:1.5mm">' + psCount(job, good) + '</div>' +
       '<div style="font-size:4mm">' + escapeHtml(psSum(job, good)) + '</div>' + row('Picker', who.picker || blank) + row('Packer', who.packer || blank) + row('Printed', at) +
-      '<div style="margin:4mm 4mm 0">' + psBars(code, 40) + '</div><div style="text-align:center;font-size:4.5mm">' + escapeHtml(code) + '</div></div></body></html>';
+      '<div style="display:flex;align-items:center;gap:6mm;margin-top:4mm">' + qrSvg(code, 'width:27mm;height:27mm;flex:none') + '<b style="font-size:5mm">' + escapeHtml(code) + '</b></div></div></body></html>';
   }
   // Chrome in tờ này, không phải plugin (plugin chỉ in được tem đơn hàng). Chrome mở bằng --kiosk-printing thì ra thẳng máy in mặc định, không hỏi.
   function psTitle(job, f, good) {
@@ -1969,11 +1997,11 @@
     psQ('setup').open = psQ('setup').open || !n;
     psDraw();
   }
-  // Tem số máy: để biết «Printer 1» là máy nào ngoài đời, rồi dán lên máy đó. Mã vạch trên tem dùng để chọn khung bằng máy quét.
+  // Tem số máy: để biết «Printer 1» là máy nào ngoài đời, rồi dán lên máy đó. Mã QR trên tem dùng để chọn khung bằng máy quét.
   function psCard(i) {
     var name = psSlots()[i], code = 'PRINTER-' + (i + 1);
     if (!name) { psMsg('Choose Printer ' + (i + 1) + ' first.'); return; }
-    psHelp('/print', { id: 'card-' + i + '-' + Date.now(), printer: name, name: code, files: [], cuts: [], title: { big: [['PRINTER', 0.12], [String(i + 1), 0.4]], rows: [['', 'Stick this on the printer']], bars: psWidths(code), code: code } })
+    psHelp('/print', { id: 'card-' + i + '-' + Date.now(), printer: name, name: code, files: [], cuts: [], title: { big: [['PRINTER', 0.12], [String(i + 1), 0.4]], rows: [['', 'Stick this on the printer']], qr: qrRows(code), code: code } })
       .then(function (j) { psMsg(j.ok ? '' : j.error); }, function () { psMsg('The sticker helper is not running on this computer.'); });
   }
   function psLoadPrinters() {

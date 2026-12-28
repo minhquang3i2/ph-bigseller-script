@@ -77,7 +77,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   check('chưa cài máy in → không có khung, mở sẵn phần cài', !(await p.$('[data-ps-slot]')) && await p.isVisible('[data-ps="p0"]'));
   await p.selectOption('[data-ps="p0"]', 'P2'); await p.click('[data-ps-slot="0"] input');
   await scan('sl2612280001'); await idle();
-  check('quét một cái là in, đúng thứ tự tờ, đúng máy', jobs.length === 1 && jobs[0].printer === 'P2' && jobs[0].ids.join() === SLS.SL2612280001.join(), JSON.stringify(jobs));
+  check('quét một cái là in, hàng giống nhau liền nhau, đúng máy', jobs.length === 1 && jobs[0].printer === 'P2' && jobs[0].ids.join() === '1004,1002,1000,1003,1001', JSON.stringify(jobs));
   check('đã Mark printed lúc upload → vẫn in, không hỏi; plugin tự đánh dấu nên không đánh dấu thêm', !marks.length && (await top()).startsWith(`ok|✓ SL-${T}-1`), await top());
   check('ô quét trống, vẫn đang chọn', await p.$eval('[data-ps-slot="0"] input', e => e.value === '' && document.activeElement === e));
   await scan('SL2612280001'); await idle();
@@ -104,7 +104,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await scan('SL2612289999'); await idle(); check('số SL lạ', jobs.length === 3 && /cannot find SL2612289999/.test(await top()));
   // huỷ: bỏ qua. Lý do khác: hỏi.
   printed.clear(); jobs.length = 0; db[1005].state = 'canceled';
-  await scan('SL2612280002'); await idle(); check('đơn huỷ → bỏ, in phần còn lại', jobs.length === 1 && jobs[0].ids.join() === range(6, 10).join() && /List: 5 orders, 1 canceled/.test(await top()), await top());
+  await scan('SL2612280002'); await idle(); check('đơn huỷ → bỏ, in phần còn lại', jobs.length === 1 && jobs[0].ids.join() === '1006,1008,1007,1009' && /List: 5 orders, 1 canceled/.test(await top()), await top());
   db[1010].why = 'No label'; await scan('SL2612280003'); await idle(); check('đơn lỗi khác → hỏi', jobs.length === 1 && /List 5 orders. 1 cannot print: 1 No label/.test(await top()), await top());
   await btn('Print the other 4'); check('đồng ý → in 4', jobs.length === 2 && jobs[1].ids.length === 4);
   // tờ thiếu đơn so với file Pickup
@@ -114,13 +114,13 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   db[1003].state = 'shipped'; await scan('SL2612280001'); await idle(); check('đơn đã giao → dừng', jobs.length === 1 && /1 already shipped/.test(await top()), await top()); db[1003].state = 'processing';
   // in dở ở máy khác, và nhật ký bận
   printed.clear(); printed.add(1004); printed.add(1003); P.logFail = 2; await scan('SL2612280001'); await idle(); check('đã in dở → hỏi, có nút in phần còn lại', /ALREADY PRINTED: 2 of 5/.test(await top()), await top());
-  await btn('Print only the 3 not printed'); check('in phần còn lại', jobs.length === 2 && jobs[1].ids.join() === '1002,1001,1000');
+  await btn('Print only the 3 not printed'); check('in phần còn lại', jobs.length === 2 && jobs[1].ids.join() === '1002,1000,1001');
   P.logFail = 99; await scan('SL2612280001'); await idle(); check('không đọc được lịch sử → không in', jobs.length === 2 && /Cannot read the print history/.test(await top()), await top()); P.logFail = 0;
-  P.noMark = true; printed.clear(); await scan('SL2612280001'); await idle(); check('plugin không đánh dấu được → đánh dấu hộ', marks[0] === '9:' + keep.join(), marks.join()); P.noMark = false;
+  P.noMark = true; printed.clear(); await scan('SL2612280001'); await idle(); check('plugin không đánh dấu được → đánh dấu hộ', marks[0] === '9:1004,1002,1000,1003,1001', marks.join()); P.noMark = false;
   // hỏng giữa chừng: không tự in lại, không đánh dấu
   printed.clear(); jobs.length = 0; marks.length = 0; P.dropAt = 3;
   await scan('SL2612280001'); await idle(); check('plugin tắt giữa chừng → dừng, không tự in lại', jobs.length === 1 && !marks.length && /closed while printing.*Printed: 2 of 5/.test(await top()), await top());
-  await btn('Print only the 3 not printed'); check('in nốt 3 tem', jobs.length === 2 && jobs[1].ids.join() === '1002,1001,1000');
+  await btn('Print only the 3 not printed'); check('in nốt 3 tem', jobs.length === 2 && jobs[1].ids.join() === '1000,1003,1001');
   printed.clear(); jobs.length = 0; P.failAt = 2; await scan('SL2612280001'); await idle(); check('một tem lỗi → dừng', /1 of 5 stickers did not print. Printed: 4 of 5/.test(await top()), await top());
   db[1010].why = ''; P.on = false; await scan('SL2612280003'); await idle(); check('plugin chưa mở', /plugin/.test(await top()) && jobs.length === 1, await top()); P.on = true;
   P.ver = '1.2.5.9'; printed.clear(); await scan('SL2612280003'); await idle(); check('plugin cũ', /too old/.test(await top()) && jobs.length === 1, await top()); P.ver = '1.2.6.3';
@@ -141,8 +141,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await idle();
   check('helper: plugin chỉ xuất PDF, 3 list ra 3 máy', jobs.length === 3 && jobs.every(j => j.printer === 'Batch Export') && H.seq.map(j => j.printer + j.files.length).join() === 'P15,P25,P35', JSON.stringify(H.seq.map(j => [j.printer, j.name, j.files.length])));
   check('helper: ba máy chạy cùng lúc', H.max === 3, H.max);
-  check('helper: file đúng thứ tự tờ', H.seq[0].files.map(x => +/(\d+)\.pdf/.exec(x)[1]).join() === SLS.SL2612280001.join());
-  check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && /^\d+$/.test(H.seq[0].title.bars) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0].join('|') === 'List: 5 orders|5 stickers' && /Printer 2$/.test(H.seq[0].title.rows[3][1]), JSON.stringify(H.seq[0].title));
+  check('helper: file hàng giống nhau liền nhau', H.seq[0].files.map(x => +/(\d+)\.pdf/.exec(x)[1]).join() === '1004,1002,1000,1003,1001');
+  check('helper: có dữ liệu sticker tiêu đề', H.seq[0].title.code === 'SL2612280001' && H.seq[0].title.qr.length === 21 && /^[01]{21}$/.test(H.seq[0].title.qr[20]) && H.seq[0].title.big[1][0] === '1' && H.seq[0].title.rows[0].join('|') === 'List: 5 orders|5 stickers' && /Printer 2$/.test(H.seq[0].title.rows[3][1]), JSON.stringify(H.seq[0].title));
   jobs.length = 0; const n0 = H.seq.length; for (const i of range(15, 24)) printed.delete(i); SLS.SL2612280004 = [1016, 1018, 1020, 1015, 1017, 1019, 1021];
   await scan('SL2612280004'); await idle(); check('helper: vạch xé ở tem cuối mỗi nhóm', JSON.stringify(H.seq[n0].cuts) === '[2]', JSON.stringify(H.seq[n0].cuts)); H.seq.splice(n0, 1);
   check('helper: xuất xong trả máy in của plugin về như cũ', P.printer !== 'Batch Export', P.printer);

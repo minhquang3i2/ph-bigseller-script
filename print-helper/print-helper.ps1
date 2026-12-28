@@ -82,11 +82,12 @@ $WORK = {
     foreach ($row in $t.big) { & $line ([string]$row[0]) $row[1] $true }      # not $b: PowerShell would overwrite the brush $B
     $g.FillRectangle($B, [single]$pad, [single]$script:ty, [single]$in, [single]($H * 0.006)); $script:ty += $H * 0.02
     foreach ($r in $t.rows) { if ($r[0]) { & $line ([string]$r[0]) 0.026 $false }; & $line ([string]$r[1]) 0.05 $true; $script:ty += $H * 0.008 }
-    $sum = 0; foreach ($c in $t.bars.ToCharArray()) { $sum += [int][string]$c }
-    $m = [Math]::Max(1, [Math]::Floor($in * 0.96 / $sum)); $x = [int](($W - $m * $sum) / 2); $bh = [int]($H * 0.12); $by = [int]($H - $pad - $bh - $H * 0.045); $k = 0
-    foreach ($c in $t.bars.ToCharArray()) { $n = [int][string]$c * $m; if ($k % 2 -eq 0) { $g.FillRectangle($B, [int]$x, $by, [int]$n, $bh) }; $x += $n; $k++ }
-    $f = New-Object System.Drawing.Font('Arial', [single]($H * 0.03), [System.Drawing.GraphicsUnit]::Pixel); $wd = $g.MeasureString($t.code, $f, 100000, $fmt).Width
-    $g.DrawString($t.code, $f, $B, [single](($W - $wd) / 2), [single]($by + $bh + $H * 0.006), $fmt); $f.Dispose()
+    $qr = @($t.qr); $m = [Math]::Max(1, [Math]::Floor($H * 0.185 / $qr.Count)); $side = $m * $qr.Count; $x0 = $pad; $y0 = [int]($H - $pad - $side)
+    for ($r = 0; $r -lt $qr.Count; $r++) { $s = [string]$qr[$r]; for ($c = 0; $c -lt $s.Length; $c++) { if ($s[$c] -eq '1') { $g.FillRectangle($B, [int]($x0 + $c * $m), [int]($y0 + $r * $m), [int]$m, [int]$m) } } }
+    $left = [int]($x0 + $side + $W * 0.06); $px = $H * 0.035; $f = New-Object System.Drawing.Font('Arial', [single]$px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $wd = $g.MeasureString($t.code, $f, 100000, $fmt).Width; $room = $W - $pad - $left
+    if ($wd -gt $room) { $px = $px * $room / $wd * 0.98; $f.Dispose(); $f = New-Object System.Drawing.Font('Arial', [single]$px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel) }
+    $g.DrawString($t.code, $f, $B, [single]$left, [single]($y0 + $side / 2 - $px / 2), $fmt); $f.Dispose()
   }
 
   foreach ($job in $queue.GetConsumingEnumerable()) {
