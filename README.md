@@ -55,6 +55,8 @@ One Excel file with every order the couriers picked up on one day (transit time)
 
 The helper updates itself: `launcher.ps1` downloads a newer `print-helper.ps1` from `main`, tries it on another port, and switches only after 15 minutes without use and with no list printing. If it fails, the old version stays. To release a helper version, raise `$VERSION` in `print-helper.ps1`. `launcher.ps1` and `start-helper.cmd` do not update themselves.
 
+With helper 1.5 or newer the page gets the stickers straight from BigSeller (one PDF per platform and courier, every page matched to its order) and hands them to the helper. The BigSeller print plugin is not used, so its "Select an export location" boxes do not appear.
+
 Without the helper the stickers print one list at a time.
 
 ## For developers

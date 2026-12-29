@@ -49,6 +49,7 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     if (/beforeCheck/.test(u)) return J({ code: 0, data: { allList: q.get('orderIdList').split(',').map(Number).sort().map(i => ({ orderId: i, trackingNo: db[i].trackingNo, supportPrint: db[i].state === 'processing' && !db[i].why, reason: db[i].why || '', printed: true, platformOrderId: db[i].platformOrderId, platform: i % 3 ? 'tiktok' : 'shopee', shippingCarrierName: 'JT', templateType: 'self' })) } });
     if (/operate\/log/.test(u)) {
       const id = +new URL(u).searchParams.get('id'); logs++; if (r.request().headers().language !== 'en_US') bad.push('log không tiếng Anh'); if (P.logFail-- > 0) return J({ code: -1, msg: P.logMsg || 'busy' });
+      if (P.noLog === id) return J({ code: 0, data: [] });
       const L = [{ contentKey: 'Print Summary List', operateDate: '28/12/2026 23:02:06', userName: 'admin@1' }, { contentKey: 'Mark as shipping label printed successfully', operateDate: '28/12/2026 22:23:27', userName: 'admin@1' }];
       if (printed.has(id)) L.unshift({ contentKey: 'Auto mark as shipping label printed successfully', operateDate: id % 2 ? '28 Dec 2026 23:56:27' : '28 Dec 2026 23:50:01', userName: 'printer_a@5XK1' });
       return J({ code: 0, data: [{ orderId: id, orderStatus: 'x', logs: L }] });
@@ -196,6 +197,8 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   await btn('Try again'); check('1.5: thử lại → in đủ', H.seq.length === nh + 1 && real(H.seq[nh]) === want(H.seq[nh]) && marks.length === 1, await top());
   H.err = 'Out of paper'; marks.length = 0; await scan('SL2612280001'); await idle(); if (/ALREADY/.test(await top())) await btn('Print all 5 again');
   check('1.5: máy in dừng giữa chừng → báo và vẫn đánh dấu', /stopped at 2 of 5/.test(await top()) && marks.length === 1, await top()); H.err = '';
+  P.noLog = 1002; printed.clear(); printed.add(1002); await scan('SL2612280001'); await idle(); check('nhật ký trống nhưng đã in 2 lần → vẫn báo đã in', /ALREADY PRINTED: 1 of 5/.test(await top()), await top());
+  P.noLog = 1002; printed.clear(); nh = H.seq.length; await scan('SL2612280001'); await idle(); check('nhật ký trống, mới đánh dấu 1 lần → in bình thường', H.seq.length === nh + 1, await top()); P.noLog = 0;
   P.on = true; H.pdf = false;
   // tự mở cùng Windows
   const reopen = async () => { await p.click('[data-bssg="ps-btn"]'); await p.click('[data-bssg="ps-btn"]'); await p.waitForTimeout(150); }, auto = () => p.evaluate(() => [document.querySelector('[data-ps="autobox"]').style.display, document.querySelector('[data-ps="auto"]').checked].join());

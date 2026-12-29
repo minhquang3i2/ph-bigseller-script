@@ -1952,17 +1952,18 @@
     }
     return page();
   }
-  function psHistory(id, tries) {      // → các lần in tem thật: [{ at, who }]
+  // Có đơn đã in mà nhật ký trống trơn (gặp 2 trên 99 đơn, 29/12) → tin số lần in: từ 2 trở lên là đã ra giấy (lần 1 là đánh dấu lúc upload).
+  function psHistory(id, num, tries) {      // → các lần in tem thật: [{ at, who }]
     return fetch(PS.LOG_URL + '?id=' + id, { credentials: 'include', headers: { language: 'en_US' } }).then(function (r) { return r.json(); }).then(function (j) {
       if (j.code !== 0) throw new Error(j.msg || 'code ' + j.code);
-      var out = [];
-      (j.data || []).forEach(function (g) { Object.keys(g).forEach(function (k) { if (Array.isArray(g[k])) g[k].forEach(function (x) { if (x && PS.REAL.test(x.contentKey || '')) out.push({ at: x.operateDate || '', who: String(x.userName || '').split('@')[0] }); }); }); });
-      return out;
+      var out = [], any = false;
+      (j.data || []).forEach(function (g) { Object.keys(g).forEach(function (k) { if (Array.isArray(g[k])) g[k].forEach(function (x) { any = true; if (x && PS.REAL.test(x.contentKey || '')) out.push({ at: x.operateDate || '', who: String(x.userName || '').split('@')[0] }); }); }); });
+      return any || !(num >= 2) ? out : [{ at: '', who: '' }];
     }).catch(function (e) {
       // Đo 29/12: gọi dồn thì BigSeller khoá khoảng 10 giây («too frequent») → chờ cho hết khoá, tối đa ~2 phút. Lỗi khác thì chỉ thử 5 lần.
       var slow = /frequent/i.test(String(e.message)); tries = tries || 0;
       if (tries >= (slow ? PS.LOG_BUSY_MAX : 4)) throw new Error('Cannot read the print history. Not printed. Scan again.');
-      return mpSleep(PS.LOG_WAIT_MS * (slow ? 3 : Math.min(tries + 1, 4))).then(function () { return psHistory(id, tries + 1); });
+      return mpSleep(PS.LOG_WAIT_MS * (slow ? 3 : Math.min(tries + 1, 4))).then(function () { return psHistory(id, num, tries + 1); });
     });
   }
   function psPaperHistory(list, onProg) {      // → { mã đơn: [{ at, who }] }, chỉ các đơn đã ra giấy
@@ -1970,7 +1971,7 @@
     return psNums(list).then(function (num) {
       var groups = {};
       list.forEach(function (x) { var n = num[x.orderId]; if (n === undefined) n = '?'; if (n !== 0) (groups[n] = groups[n] || []).push(x.orderId); });
-      function read(ids) { var i = 0; function next() { if (i >= ids.length) return null; var id = ids[i++]; return (out[id] !== undefined ? Promise.resolve(out[id]) : psHistory(id)).then(function (h) { out[id] = h; if (onProg) onProg(Object.keys(out).length); return next(); }); } return Promise.resolve(next()); }
+      function read(ids) { var i = 0; function next() { if (i >= ids.length) return null; var id = ids[i++]; return (out[id] !== undefined ? Promise.resolve(out[id]) : psHistory(id, num[id])).then(function (h) { out[id] = h; if (onProg) onProg(Object.keys(out).length); return next(); }); } return Promise.resolve(next()); }
       return Object.keys(groups).reduce(function (p, n) {
         return p.then(function () {
           var ids = groups[n], pick = ids.length <= 10 ? ids : [0, 1, 2, 3, 4].map(function (i) { return ids[Math.round(i * (ids.length - 1) / 4)]; });
@@ -1985,7 +1986,7 @@
   function psWhen(hist, job) {
     var last = null; Object.keys(hist).forEach(function (k) { hist[k].forEach(function (h) { if (!last || psTime(h.at) > psTime(last.at)) last = h; }); });
     var here = psLog().filter(function (x) { return x.list === job.name || (x.sl && x.sl === job.sl); }).pop();
-    return (last ? ' Last: ' + last.at.replace(/:\d\d$/, '') + ' by ' + last.who + '.' : '') + (here ? ' On this computer: Printer ' + here.p + ', ' + here.at + '.' : '');
+    return (last && last.at ? ' Last: ' + last.at.replace(/:\d\d$/, '') + ' by ' + last.who + '.' : '') + (here ? ' On this computer: Printer ' + here.p + ', ' + here.at + '.' : '');
   }
   // BigSeller viết ngày theo cài đặt từng tài khoản: «28/12/2026 23:56:27» hoặc «29 Dec 2026 01:01:59» → đổi ra dạng so sánh được.
   function psTime(t) {
