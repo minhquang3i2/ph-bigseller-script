@@ -57,11 +57,24 @@ The helper updates itself: `launcher.ps1` downloads a newer `print-helper.ps1` f
 
 Without the helper the stickers print one list at a time.
 
+## Packed scan (test, off)
+
+Scan the sticker of each packed parcel. The order gets the mark **PACKED SCAN** in BigSeller and stays in Shipping. It does not ship the order and does not change the printed mark.
+
+Works only on a computer that opened the Orders page once with `#phpacked=on` at the end. `#phpacked=off` stops it.
+
+1. BigSeller Orders page > **Packed scan (test)**. Type your name.
+2. Scan. Green = saved. Yellow = nothing to do (already packed, already with the courier). Red = stop, read the text, give the parcel to the admin.
+3. Wrong parcel: click **Remove a mark**, then scan that parcel.
+
+- BigSeller does not record who set a mark. Name and time are kept on this computer for 7 days (**Copy list**).
+- The mark stays after void and revert. Remove it when an order goes back to a new round.
+
 ## For developers
 
 - `core.js` holds all the features. Edit this file. `mark-printed.user.js` is the file people install: a small loader with a copy of `core.js` inside. It is built, do not edit it by hand.
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_pickup_download.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_pickup_download.js`, `node test_packed_scan.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

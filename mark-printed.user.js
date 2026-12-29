@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.10
+// @version      5.11
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.10';
+  window.__phmpLoader = '5.11';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.10' };
+  var bundled = { v: '5.11' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.10
+// @version      5.11
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.10';
+  var VERSION = '5.11';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -322,7 +322,7 @@
   window.__phmpIdle = function () {
     if (Date.now() - lastInput <= 180000) return false;
     // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
-    if (mpBusy || slBusy || slWait || slPlan || mpFound || pdBusy) return false;
+    if (mpBusy || slBusy || slWait || slPlan || mpFound || pdBusy || pkBusy || pkQueue.length || pkMem) return false;
     if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.state === 'look' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
     if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
     var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
@@ -2727,6 +2727,176 @@
     document.body.appendChild(pdBtn); document.body.appendChild(pdBox);
   }
 
+  // ===== 5.11: QUÉT KIỆN ĐÃ ĐÓNG → GẮN MARK «PACKED SCAN» (bản thử, mặc định ẨN) =====
+  //   Bật trên MỘT máy: mở …/web/order/index.htm#phpacked=on. Tắt: #phpacked=off.
+  //   Chủ dự án chọn 29/12: dùng Mark, không dùng Scan to Ship (Scan to Ship không hoàn tác được). Đơn vẫn ở Shipping, cờ «đã in» giữ nguyên, quét nhầm thì gỡ mark.
+  //   Mark tìm theo TÊN trong cài đặt BigSeller. Đã có sẵn mark cũ «PACKED» đang tắt, là mark khác, không dùng.
+  //   Nhật ký BigSeller không ghi ai gắn mark → máy này tự lưu tên + giờ. Mark còn nguyên khi void rồi hoàn đơn: đơn đi lại vòng mới phải gỡ mark.
+  var PK = {
+    ON_KEY: 'bssg_packed', NAME_KEY: 'bssg_packed_name', LOG_KEY: 'bssg_packed_log', OPEN_KEY: 'bssg_packed_open',
+    TITLE: 'PACKED SCAN', LABELS_URL: '/api/v1/lable/getLables.json?type=1', SET_URL: '/api/v1/order/batchAddOrDeleteLabel.json',
+    WAREHOUSE: 22168, KEEP_DAYS: 7, SAME_MS: 2500, READ_MS: 400, SHOW: 12
+  };
+  window.__bssgPK = PK;
+  var pkBox = null, pkBtn = null, pkMark = null, pkQueue = [], pkBusy = false, pkUndo = false, pkLast = { code: '', at: 0 }, pkMem = null;
+  function pkOn() { return psGet(PK.ON_KEY) === 'on'; }
+  function pkQ(k) { return pkBox.querySelector('[data-pk="' + k + '"]'); }
+  function pkLog() { if (pkMem) return pkMem; try { return JSON.parse(psGet(PK.LOG_KEY) || '[]') || []; } catch (e) { return []; } }
+  function pkLogAdd(rec) {      // → false khi máy không lưu được (bộ nhớ của BigSeller đầy): vẫn giữ trong tab để copy ra
+    var from = Date.now() - PK.KEEP_DAYS * 86400000, a = pkLog().filter(function (x) { return x.at > from; });
+    a.push(rec);
+    try { localStorage.setItem(PK.LOG_KEY, JSON.stringify(a)); pkMem = null; return true; } catch (e) { pkMem = a; return false; }
+  }
+  function pkWho(order) { var a = pkLog(); for (var i = a.length - 1; i >= 0; i--) if (a[i].order === order) return a[i].act === 'add' ? a[i] : null; return null; }
+  function pkTime(at) { var n = new Date(at); function two(x) { return (x < 10 ? '0' : '') + x; } return two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes()); }
+  function pkHas(row) { return (row.labelList || []).some(function (l) { return String(l.id) === String(pkMark); }); }
+  function pkFindMark() {
+    if (pkMark) return Promise.resolve(pkMark);
+    return fetch(PK.LABELS_URL, { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (j) {
+      var m = ((j && j.data) || []).filter(function (x) { return x.title === PK.TITLE && x.status; });
+      if (m.length !== 1) throw new Error('The mark "' + PK.TITLE + '" is missing in BigSeller. Tell the admin.');
+      return (pkMark = m[0].id);
+    });
+  }
+  // Mã trên tem là mã vận đơn. Không thấy thì thử số kiện, rồi mã đơn. Chỉ nhận dòng khớp ĐÚNG mã đã quét.
+  function pkLookup(code) {
+    var ways = [[MP.SEARCH_TYPE, 'trackingNo'], ['packageNo', 'packageNo'], ['orderNo', 'platformOrderId']], i = 0;
+    function next() {
+      if (i >= ways.length) return Promise.resolve([]);
+      var w = ways[i++], body = mpListBody([code], 1, 'all'); body.searchType = w[0];
+      return mpPostRetry(MP.LIST_URL, body).then(function (j) {
+        var rows = ((((j && j.data) || {}).page || {}).rows || []).filter(function (r) { return String(r[w[1]] || '').toUpperCase() === code; });
+        return rows.length ? rows : next();
+      });
+    }
+    return next();
+  }
+  function pkSet(id, type) {
+    return mpPostRetry(PK.SET_URL, { orderIdsStr: String(id), lableIdStr: String(pkMark), type: type }).then(function (j) {
+      var d = (j && j.data) || {};
+      if (Number(d.successNum) !== 1) throw new Error('BigSeller did not save it. Scan again.');      // code 0 không có nghĩa là đã lưu
+    });
+  }
+  // Đọc lại đúng đơn đó: mark phải có (add) hoặc phải mất (delete)
+  function pkVerify(code, id, want, tries) {
+    return mpSleep(PK.READ_MS).then(function () { return pkLookup(code); }).then(function (rows) {
+      var r = rows.filter(function (x) { return x.id === id; })[0];
+      if (r && pkHas(r) === want) return;
+      if (tries > 0) return pkVerify(code, id, want, tries - 1);
+      throw new Error('Not confirmed by BigSeller. Scan again.');
+    });
+  }
+  function pkBad(t) { return { st: 'bad', t: t }; }
+  // Luật cho một lần quét. st: ok = vừa gắn/gỡ · warn = không cần làm gì · bad = dừng, để kiện sang một bên
+  function pkOne(job) {
+    return pkFindMark().then(function () { return pkLookup(job.code); }).then(function (rows) {
+      if (!rows.length) return pkBad('Not found in BigSeller. Scan the barcode of the sticker again.');
+      if (rows.length > 1) return pkBad(rows.length + ' orders have this number. Give the parcel to the admin.');
+      var r = rows[0], st = slState(r), o = r.platformOrderId, w;
+      job.order = o;
+      if (job.undo) {
+        if (!pkHas(r)) return { st: 'warn', t: 'This parcel has no PACKED mark. Nothing to remove.' };
+        return pkSet(r.id, 'delete').then(function () { return pkVerify(job.code, r.id, false, 2); }).then(function () { return { st: 'ok', t: 'PACKED mark removed.', act: 'remove' }; });
+      }
+      if (/^(canceled|cancelled|voided)$/.test(st)) return pkBad('CANCELED ORDER. Do not ship. Give the parcel to the admin.');
+      if (r.inCancel) return pkBad('The buyer asked to cancel. Do not ship. Give the parcel to the admin.');
+      if (Number(r.warehouseId) !== PK.WAREHOUSE) return pkBad('This order is from another warehouse. Give the parcel to the admin.');
+      if (st !== 'processing') return st === 'new' ? pkBad('This order is not ready to ship. Give the parcel to the admin.')
+        : { st: 'warn', t: 'This order is already "' + (r.viewStatus || r.state) + '" in BigSeller. No mark needed.' };
+      if (String(r.printLabelMark) !== '1') return pkBad('This order is NOT marked as printed. Give the parcel to the admin.');
+      if (pkHas(r)) { w = pkWho(o); return { st: 'warn', t: 'Already PACKED' + (w ? ' by ' + w.name + ', ' + pkTime(w.at) : '') + '.' }; }
+      return pkSet(r.id, 'add').then(function () { return pkVerify(job.code, r.id, true, 2); }).then(function () { return { st: 'ok', t: 'PACKED', act: 'add' }; });
+    });
+  }
+  var PK_COL = { ok: ['#dcfce7', '#15803d'], warn: ['#fef3c7', '#b45309'], bad: ['#fee2e2', '#b91c1c'], run: ['#e0f2fe', '#0369a1'] };
+  function pkShow(st, head, text) {
+    var e = pkQ('big'); e.style.background = PK_COL[st][0]; e.style.color = PK_COL[st][1]; e.setAttribute('data-st', st);
+    e.innerHTML = '<div style="font-size:30px;font-weight:800;line-height:1.2">' + escapeHtml(text) + '</div><div style="font-size:16px;margin-top:4px">' + escapeHtml(head) + '</div>';
+  }
+  function pkBeep(st) { if (st === 'ok') tone(1320, 0, .09); else if (st === 'warn') { tone(660, 0, .12); tone(660, .2, .12); } else alarm(); }
+  function pkRow(job, r) {
+    var d = mpEl('div', 'padding:3px 6px;border-bottom:1px solid #e5e7eb;color:' + PK_COL[r.st][1]);
+    d.textContent = pkTime(Date.now()).slice(6) + '  ' + job.code + '  ' + r.t; var l = pkQ('list'); l.insertBefore(d, l.firstChild);
+    while (l.children.length > PK.SHOW) l.removeChild(l.lastChild);
+  }
+  function pkCount() {      // số kiện của người đang đứng máy, hôm nay, trên máy này (đã trừ kiện gỡ)
+    var day = new Date().toDateString(), who = pkQ('name').value.trim(), have = {}, n = 0;
+    pkLog().forEach(function (x) { if (new Date(x.at).toDateString() !== day) return; if (x.act === 'add') have[x.order] = x.name; else delete have[x.order]; });
+    for (var k in have) if (have[k] === who) n++;
+    pkQ('count').textContent = (who || 'No name') + ' today on this computer: ' + n + ' parcels' + (pkQueue.length ? '  |  waiting: ' + pkQueue.length : '');
+  }
+  function pkMode(on) {
+    pkUndo = on; pkQ('mode').textContent = on ? 'Cancel remove' : 'Remove a mark';
+    pkQ('hint').textContent = on ? 'REMOVE: scan the parcel you scanned by mistake.' : 'Scan the sticker of each packed parcel.';
+    pkQ('hint').style.color = on ? '#b91c1c' : '#111'; pkBox.style.borderColor = on ? '#b91c1c' : '#15803d';
+  }
+  function pkScan(raw) {
+    var code = String(raw || '').trim().toUpperCase(), name = pkQ('name').value.trim(), now = Date.now();
+    pkQ('scan').value = ''; if (!code) return;
+    if (!name) { pkShow('bad', '', 'Type your name first.'); pkBeep('bad'); pkQ('name').focus(); return; }
+    if (!/^[A-Z0-9_-]{6,40}$/.test(code)) { pkShow('bad', code.slice(0, 60), 'Wrong barcode. Scan the tracking number.'); pkBeep('bad'); return; }
+    if (code === pkLast.code && now - pkLast.at < PK.SAME_MS && !pkUndo) return;      // súng bắn đúp một mã
+    pkLast = { code: code, at: now };
+    pkQueue.push({ code: code, name: name, undo: pkUndo });
+    if (pkUndo) pkMode(false);      // mỗi lần bấm chỉ gỡ một kiện, khỏi quên tắt
+    pkCount(); pkNext();
+  }
+  function pkNext() {
+    if (pkBusy || !pkQueue.length) return;
+    var job = pkQueue.shift(); pkBusy = true; pkShow('run', job.code, 'Checking…');
+    pkOne(job).catch(function (e) { return pkBad('NOT SAVED. ' + (e && e.message || e)); }).then(function (r) {
+      if (r.act && !pkLogAdd({ at: Date.now(), code: job.code, order: job.order, name: job.name, act: r.act })) pkQ('note').textContent = 'This computer cannot save the list. Click "Copy list" before you close the page.';
+      pkBusy = false; pkShow(r.st, job.code + '  ' + job.name, r.t); pkBeep(r.st); pkRow(job, r); pkCount(); pkNext();
+    });
+  }
+  function pkFlag() {
+    var m = /#phpacked=(on|off)$/.exec(location.hash); if (!m) return;
+    if (m[1] === 'on') psPut(PK.ON_KEY, 'on'); else try { localStorage.removeItem(PK.ON_KEY); } catch (e) {}
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  function pkOpen(open) {
+    pkBox.style.display = open ? 'block' : 'none'; try { sessionStorage.setItem(PK.OPEN_KEY, open ? '1' : ''); } catch (e) {}
+    if (!open) return;
+    [mpBox, slBox, psBox, ltBox, pdBox].forEach(function (x) { if (x) x.style.display = 'none'; });
+    pkCount(); pkQ(pkQ('name').value.trim() ? 'scan' : 'name').focus();
+    pkFindMark().catch(function (e) { pkShow('bad', '', e.message); });
+  }
+  function pkBuild() {
+    if (!pkOn()) { if (pkBox) { pkBox.remove(); pkBtn.remove(); pkBox = pkBtn = null; } return; }
+    if (pkBox) return;
+    pkBtn = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483600;background:#15803d;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#10004; Packed scan (test)');
+    pkBtn.setAttribute('data-bssg', 'pk-btn');
+    pkBox = mpEl('div', 'position:fixed;left:50%;top:5vh;transform:translateX(-50%);z-index:2147483602;width:680px;max-width:94vw;max-height:88vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:4px solid #15803d;border-radius:10px;padding:14px 18px;font:14px/1.45 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35);display:none;');
+    pkBox.setAttribute('data-bssg', 'pk-box');
+    pkBox.innerHTML = '<div style="font-weight:800;font-size:22px">Packed scan <span style="float:right;cursor:pointer;font-size:24px" data-pk="close">&times;</span></div>' +
+      '<label style="display:block;margin-top:6px;font-weight:700">Your name <input data-pk="name" autocomplete="off" maxlength="40" style="font-family:inherit;font-size:18px;padding:6px 8px;width:60%"></label>' +
+      '<div data-pk="hint" style="font-size:18px;font-weight:700;margin-top:10px"></div>' +
+      '<input data-pk="scan" autocomplete="off" placeholder="Scan here" style="width:100%;box-sizing:border-box;font-family:inherit;font-size:24px;padding:10px;margin-top:4px;border:2px solid #15803d;border-radius:6px">' +
+      '<div data-pk="big" style="margin-top:10px;padding:16px;border-radius:8px;min-height:70px;text-align:center;overflow-wrap:anywhere"></div>' +
+      '<div data-pk="count" style="font-size:16px;font-weight:700;margin-top:8px"></div><div data-pk="note" style="color:#b91c1c;font-weight:700"></div>' +
+      '<div data-pk="btns"></div><div data-pk="list" style="margin-top:8px;font:13px/1.5 monospace;overflow-wrap:anywhere"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
+    var bMode = mpButton('', false), bCopy = mpButton('Copy list', false);
+    bMode.setAttribute('data-pk', 'mode'); bCopy.setAttribute('data-pk', 'copy'); pkQ('btns').appendChild(bMode); pkQ('btns').appendChild(bCopy);
+    document.body.appendChild(pkBtn); document.body.appendChild(pkBox);
+    pkQ('name').value = psGet(PK.NAME_KEY); pkMode(false);
+    pkBtn.addEventListener('click', function () { pkOpen(pkBox.style.display === 'none'); });
+    pkQ('close').addEventListener('click', function () { pkOpen(false); });
+    [mpBtn, slBtn, psBtn, ltBtn, pdBtn].forEach(function (x) { if (x) x.addEventListener('click', function () { if (pkBox) pkOpen(false); }); });
+    pkQ('name').addEventListener('input', function () { psPut(PK.NAME_KEY, this.value.trim()); pkCount(); });
+    pkQ('name').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); pkQ('scan').focus(); } });
+    pkQ('scan').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); pkScan(this.value); } });
+    bMode.addEventListener('click', function () { pkMode(!pkUndo); pkQ('scan').focus(); });
+    bCopy.addEventListener('click', function () {
+      var a = pkLog(), t = ['time\ttracking_no\torder_no\tname\taction'].concat(a.map(function (x) { return [pkTime(x.at), x.code, x.order, x.name, x.act].join('\t'); })).join('\n');
+      navigator.clipboard.writeText(t).then(function () { pkQ('note').textContent = 'Copied ' + a.length + ' lines. Paste into a sheet.'; }, function () { pkQ('note').textContent = 'Copy failed. Click the page and try again.'; });
+      pkQ('scan').focus();
+    });
+    pkBox.addEventListener('click', function (ev) { if (!/^(INPUT|BUTTON)$/.test(ev.target.tagName) && !String(getSelection())) pkQ('scan').focus(); });
+    window.addEventListener('beforeunload', function (ev) { if (pkBusy || pkQueue.length || pkMem) { ev.preventDefault(); ev.returnValue = ''; } });
+    var was = ''; try { was = sessionStorage.getItem(PK.OPEN_KEY); } catch (e) {}
+    if (was) pkOpen(true);      // trang tự F5 lên bản mới thì mở lại đúng chỗ
+  }
+
   function mpInit() {
     if (!/\/web\/order\//.test(location.pathname)) return;
     if (!document.body) { setTimeout(mpInit, 300); return; }
@@ -2738,6 +2908,7 @@
     try { psBuild(); upLink(psBox); } catch (e) { console.error('[Sort Guard] Print sticker', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
     try { pdBuild(); upLink(pdBox); } catch (e) { console.error('[Sort Guard] Pickup download', e); }
+    try { pkFlag(); pkBuild(); window.addEventListener('hashchange', function () { pkFlag(); pkBuild(); }); } catch (e) { console.error('[Sort Guard] Packed scan', e); }
   }
 
   setInterval(tick, 400);
