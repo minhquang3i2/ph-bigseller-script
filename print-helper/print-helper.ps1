@@ -18,6 +18,14 @@ public static class PhBits {
     for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int i = y * a.Stride + x * 3; if (s[i] * 11 + s[i + 1] * 59 + s[i + 2] * 30 > 15000) d[y * b.Stride + (x >> 3)] |= (byte)(128 >> (x & 7)); }
     Marshal.Copy(d, 0, b.Scan0, d.Length); src.UnlockBits(a); dst.UnlockBits(b); return dst;
   }
+  // Is this part of a black and white picture empty? Outside the picture counts as empty.
+  public static bool Empty(Bitmap img, int x, int y, int w, int h) {
+    Rectangle r = Rectangle.Intersect(new Rectangle(x, y, w, h), new Rectangle(0, 0, img.Width, img.Height)); if (r.Width <= 0 || r.Height <= 0) return true;
+    BitmapData a = img.LockBits(new Rectangle(0, 0, img.Width, img.Height), ImageLockMode.ReadOnly, PixelFormat.Format1bppIndexed);
+    byte[] s = new byte[a.Stride * img.Height]; Marshal.Copy(a.Scan0, s, 0, s.Length); img.UnlockBits(a);
+    for (int j = r.Top; j < r.Bottom; j++) for (int i = r.Left; i < r.Right; i++) if ((s[j * a.Stride + (i >> 3)] & (128 >> (i & 7))) == 0) return false;
+    return true;
+  }
 }
 '@
 
@@ -75,7 +83,7 @@ $WORK = {
         $no = [int]$want[$i]; $key = [string]$e.id + '/' + $no
         if ($no -lt 1 -or $no -gt $d.PageCount) { throw ('Sticker ' + ($k + 1) + ': the PDF has no page ' + $no) }
         if ($used[$key]) { throw ('Sticker ' + ($k + 1) + ': page ' + $no + ' is used twice') }
-        $used[$key] = $true; , @($d, ($no - 1), (($i -eq $want.Count - 1) -and ($cuts -contains $k)))
+        $used[$key] = $true; , @($d, ($no - 1), (($i -eq $want.Count - 1) -and ($cuts -contains $k)), ('' + ($k + 1) + '-' + ($i + 1) + '/' + $want.Count))
       }
     }
     $all = 0; foreach ($d in $docs.Values) { $all += $d.PageCount }
@@ -109,6 +117,18 @@ $WORK = {
     WaitAct ($page.RenderToStreamAsync($m, $o))
     $s = [System.IO.WindowsRuntimeStreamExtensions]::AsStream($m); $raw = New-Object System.Drawing.Bitmap($s)
     try { [PhBits]::BlackWhite($raw) } finally { $raw.Dispose(); $s.Dispose() }
+  }
+  # The small number that the plugin prints under every sticker: place in the list - page / pages of this order. Same spot and size, above the cut line.
+  # Never over the label: when the spot is taken, try the left and the right corner, else leave it out.
+  function DrawNumber($g, $img, $text, $W, $H, $left, $top) {
+    $px = $H * 0.01754; $fmt = [System.Drawing.StringFormat]::GenericTypographic
+    $f = New-Object System.Drawing.Font('Arial', [single]$px, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)
+    $wd = $g.MeasureString($text, $f, 100000, $fmt).Width; $y = $H * 0.9795 - $px * 0.905      # 0.905: from the top of an Arial line to its base
+    foreach ($at in 0.4475, 0.04, 0.85) {
+      $x = $W * $at
+      if ([PhBits]::Empty($img, [int]($x - $left - $px * 0.3), [int]($y - $top), [int]($wd + $px * 0.6), [int]($px * 1.1))) { $g.DrawString($text, $f, [System.Drawing.Brushes]::Black, [single]$x, [single]$y, $fmt); break }
+    }
+    $f.Dispose()
   }
   function DrawTitle($g, $t, $W, $H) {
     $pad = [int]($W * 0.05); $in = $W - 2 * $pad; $y = $pad; $B = [System.Drawing.Brushes]::Black
@@ -168,7 +188,9 @@ $WORK = {
               $s = $page.Size; $k = [Math]::Min($W / $s.Width, $H / $s.Height); $pw = [int]($s.Width * $k); $ph = [int]($s.Height * $k)
               $b = DrawPdf $page $pw $ph
               $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::NearestNeighbor; $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::Half
-              $g.DrawImage($b, (New-Object System.Drawing.Rectangle([int](($W - $pw) / 2), [int](($H - $ph) / 2), $pw, $ph))); $b.Dispose()
+              $g.DrawImage($b, (New-Object System.Drawing.Rectangle([int](($W - $pw) / 2), [int](($H - $ph) / 2), $pw, $ph)))
+              if ($pages[$script:n][3]) { DrawNumber $g $b $pages[$script:n][3] $W $H ([int](($W - $pw) / 2)) ([int](($H - $ph) / 2)) }      # PDFs from the page only, the plugin's files have it
+              $b.Dispose()
               # End of a product group: thick line on the bottom edge = tear here.
               if ($pages[$script:n][2]) { $bar = [Math]::Max(8, [int]($H * 0.012)); $g.FillRectangle([System.Drawing.Brushes]::Black, 0, ($H - $bar), $W, $bar) }
             } finally { $page.Dispose() }
