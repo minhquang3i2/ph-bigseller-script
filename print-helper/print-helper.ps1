@@ -3,7 +3,7 @@
 # Only listens on this PC (localhost) and only answers pages of bigseller.com. Needs Windows 10 or 11, nothing to install.
 param([int]$Port = 21420, [string]$Root = '', [string]$Flag = '', [int]$Idle = 900)
 $ErrorActionPreference = 'Stop'
-$VERSION = '1.4'
+$VERSION = '1.5'
 $ORIGINS = @('https://www.bigseller.com', 'https://bigseller.com')
 
 $CS = @'
@@ -59,6 +59,27 @@ $WORK = {
   function OpenPdf($path) {
     $f = WaitOp ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
     WaitOp ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($f)) ([Windows.Data.Pdf.PdfDocument])
+  }
+  function OpenBytes($bytes) {      # a PDF that the page sent: stays in memory, never on the disk
+    $m = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+    $s = [System.IO.WindowsRuntimeStreamExtensions]::AsStream($m); $s.Write($bytes, 0, $bytes.Length); $s.Flush(); $m.Seek(0)
+    WaitOp ([Windows.Data.Pdf.PdfDocument]::LoadFromStreamAsync($m)) ([Windows.Data.Pdf.PdfDocument])
+  }
+  # pdfs = one entry per order, in print order: which PDF and which of its pages (from 1). Every page that was sent must be used exactly once, or nothing is printed.
+  function FromPdfs($list, $data, $cuts) {
+    $docs = @{}; $used = @{}; $k = -1
+    foreach ($id in @($data.Keys)) { try { $docs[$id] = OpenBytes $data[$id] } catch { throw 'Cannot read the sticker PDF' }; if (-not $docs[$id]) { throw 'Cannot read the sticker PDF' } }
+    foreach ($e in $list) {
+      $k++; $d = $docs[[string]$e.id]; $want = @($e.pages | Where-Object { $null -ne $_ }); if (-not $want.Count) { $want = @(1..$d.PageCount) }
+      for ($i = 0; $i -lt $want.Count; $i++) {
+        $no = [int]$want[$i]; $key = [string]$e.id + '/' + $no
+        if ($no -lt 1 -or $no -gt $d.PageCount) { throw ('Sticker ' + ($k + 1) + ': the PDF has no page ' + $no) }
+        if ($used[$key]) { throw ('Sticker ' + ($k + 1) + ': page ' + $no + ' is used twice') }
+        $used[$key] = $true; , @($d, ($no - 1), (($i -eq $want.Count - 1) -and ($cuts -contains $k)))
+      }
+    }
+    $all = 0; foreach ($d in $docs.Values) { $all += $d.PageCount }
+    if ($all -ne $used.Count) { throw "The PDF has $all pages, the list uses $($used.Count)" }
   }
   # The plugin's own temp files are password protected; the copies in its export folder are not. One folder per export: N-<order code>.pdf, and a .zip next to it when it is finished.
   # Take the newest finished export that holds exactly the orders of this list, in the order the page asked for. Anything missing or extra: print nothing.
@@ -122,6 +143,7 @@ $WORK = {
       # Open every file first: a missing or broken sticker stops the list before anything is on paper.
       $pages = New-Object System.Collections.ArrayList
       $k = -1; foreach ($p in $job.files) { $k++; try { $d = OpenPdf $p } catch { $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }; throw ('Cannot read sticker ' + ($k + 1) + ' (' + [IO.Path]::GetFileName($p) + '): ' + ('0x{0:X8}' -f $ex.HResult)) }; for ($i = 0; $i -lt $d.PageCount; $i++) { [void]$pages.Add(@($d, $i, (($i -eq $d.PageCount - 1) -and ($job.cuts -contains $k)))) } }
+      if ($job.pdfs.Count) { foreach ($p in @(FromPdfs $job.pdfs $job.data $job.cuts)) { [void]$pages.Add($p) } }
       $st.pages = $pages.Count + [int][bool]$job.title
       # Some orders have a 2-page sticker: the title must say how many stickers really come out.
       if ($job.title -and $pages.Count) { foreach ($r in $job.title.rows) { $r[1] = [string]$r[1] -replace '^\d+ stickers', ('' + $pages.Count + ' stickers') } }
@@ -157,7 +179,7 @@ $WORK = {
       $doc.Print()
       if ($script:bad) { throw $script:bad }
       $st.state = 'done'
-    } catch { $st.error = $_.Exception.Message; $st.state = 'error' } finally { if ($doc) { $doc.Dispose() } }
+    } catch { $st.error = $_.Exception.Message; $st.state = 'error' } finally { if ($doc) { $doc.Dispose() }; if ($job.data) { $job.data.Clear() }; $pages = $null }
   }
 }
 
@@ -193,9 +215,20 @@ function SetAutoStart($on) {
   if (-not (Test-Path $RUN)) { [void](New-Item -Path $RUN -Force) }
   Set-ItemProperty -Path $RUN -Name $RUNNAME -Value $RUNLINE
 }
+# PDFs that the page sent and that no list uses yet: id -> bytes and time.
+$pdfs = @{}; $MAXPDF = 100MB; $MAXALL = 400MB
+function DropOld { foreach ($k in @($pdfs.Keys)) { if (((Get-Date) - $pdfs[$k].at).TotalMinutes -gt 30) { $pdfs.Remove($k) } } }
+function KeepPdf([byte[]]$b) {
+  DropOld
+  if ($b.Length -lt 100 -or [Text.Encoding]::ASCII.GetString($b, 0, 5) -ne '%PDF-') { return @{ ok = $false; error = 'not a PDF' } }
+  $sum = $b.Length; foreach ($p in $pdfs.Values) { $sum += $p.bytes.Length }; if ($sum -gt $MAXALL) { return @{ ok = $false; error = 'too many PDFs are waiting' } }
+  $id = [guid]::NewGuid().ToString('N'); $pdfs[$id] = @{ bytes = $b; at = Get-Date }
+  @{ ok = $true; id = $id }
+}
 function Handle($rq, $body) {
   $path = $rq.Url.AbsolutePath
-  if ($path -eq '/ping') { return @{ ok = $true; version = $VERSION; printers = @(Printers); autostart = (AutoStart) } }
+  if ($path -eq '/ping') { return @{ ok = $true; version = $VERSION; printers = @(Printers); autostart = (AutoStart); pdf = $true; held = $pdfs.Count } }
+  if ($path -eq '/pdf' -and $rq.HttpMethod -eq 'POST') { return KeepPdf $body }
   if ($path -eq '/autostart' -and $rq.HttpMethod -eq 'POST') { SetAutoStart ([bool]($body | ConvertFrom-Json).on); return @{ ok = $true; autostart = (AutoStart) } }
   if ($path -eq '/job') {
     $s = $jobs[[string]$rq.QueryString['id']]; if (-not $s) { return @{ ok = $false; error = 'unknown job' } }
@@ -203,17 +236,24 @@ function Handle($rq, $body) {
   }
   if ($path -eq '/print' -and $rq.HttpMethod -eq 'POST') {
     $j = $body | ConvertFrom-Json; $id = [string]$j.id
-    if (-not $id -or -not $j.printer -or (-not $j.orders -and -not $j.title)) { return @{ ok = $false; error = 'bad request' } }
+    if (-not $id -or -not $j.printer -or (-not $j.orders -and -not $j.pdfs -and -not $j.title)) { return @{ ok = $false; error = 'bad request' } }
     if ($jobs[$id]) { return @{ ok = $true; again = $true } }                 # asked twice: never print twice
     if (-not (Printers | Where-Object { $_.name -eq $j.printer })) { return @{ ok = $false; error = "Printer not found: $($j.printer)" } }
     $orders = @($j.orders | Where-Object { $_ } | ForEach-Object { [string]$_ }); $exportRoot = ''
+    $list = @($j.pdfs | Where-Object { $_ }); $data = @{}; $many = $orders.Count
+    if ($list.Count) {      # PDFs from the page: the export folder is not needed
+      if ($many -and $many -ne $list.Count) { return @{ ok = $false; error = "The list has $many orders, but $($list.Count) stickers were sent" } }
+      foreach ($e in $list) { $p = $pdfs[[string]$e.id]; if (-not $p) { return @{ ok = $false; error = 'A sticker PDF is missing. Send it again.' } }; $data[[string]$e.id] = $p.bytes }
+      $many = $list.Count; $orders = @()
+    }
     if ($orders.Count) { $exportRoot = ExportRoot $j.near; if (-not $exportRoot) { return @{ ok = $false; error = 'BigSeller plugin export folder not found' } } }
     $q = Line ([string]$j.printer)                                            # before the id is saved, so a failure can be sent again
     $jobs[$id] = [hashtable]::Synchronized(@{ state = 'waiting'; done = 0; pages = 0; error = '' })
     $order.Enqueue($id); while ($order.Count -gt 500) { $jobs.Remove($order.Dequeue()) }
-    [PhBox]::Until = (Get-Date).AddSeconds(20)
-    $q.Add(@{ id = $id; name = [string]$j.name; files = @(); orders = $orders; exportRoot = $exportRoot; from = (Get-Date).AddMinutes(-10); cuts = @($j.cuts); title = $j.title })
-    Write-Host ((Get-Date -Format 'HH:mm:ss') + "  $($j.name)  $($orders.Count) stickers  ->  $($j.printer)")
+    foreach ($k in @($data.Keys)) { $pdfs.Remove($k) }                        # each PDF is used by one list only
+    if ($orders.Count) { [PhBox]::Until = (Get-Date).AddSeconds(20) }
+    $q.Add(@{ id = $id; name = [string]$j.name; files = @(); orders = $orders; exportRoot = $exportRoot; from = (Get-Date).AddMinutes(-10); cuts = @($j.cuts); title = $j.title; pdfs = $list; data = $data })
+    Write-Host ((Get-Date -Format 'HH:mm:ss') + "  $($j.name)  $many stickers  ->  $($j.printer)")
     return @{ ok = $true }
   }
   @{ ok = $false; error = 'not found' }
@@ -236,7 +276,11 @@ while ($l.IsListening) {
     if ($ORIGINS -notcontains $o) { $rs.StatusCode = 403; continue }
     $rs.Headers['Access-Control-Allow-Origin'] = $o; $rs.Headers['Vary'] = 'Origin'
     if ($rq.HttpMethod -eq 'OPTIONS') { $rs.Headers['Access-Control-Allow-Private-Network'] = 'true'; $rs.Headers['Access-Control-Allow-Headers'] = 'Content-Type'; $rs.Headers['Access-Control-Allow-Methods'] = 'GET, POST'; $rs.StatusCode = 204; continue }
-    $body = ''; if ($rq.HasEntityBody) { $body = (New-Object IO.StreamReader($rq.InputStream, [Text.Encoding]::UTF8)).ReadToEnd() }
+    $body = ''
+    if ($rq.Url.AbsolutePath -eq '/pdf') {      # raw bytes, not text
+      if ($rq.ContentLength64 -gt $MAXPDF) { $rs.StatusCode = 413; continue }
+      $mem = New-Object IO.MemoryStream; $rq.InputStream.CopyTo($mem); $body = $mem.ToArray(); $mem.Dispose()
+    } elseif ($rq.HasEntityBody) { $body = (New-Object IO.StreamReader($rq.InputStream, [Text.Encoding]::UTF8)).ReadToEnd() }
     try { $out = Handle $rq $body } catch { $out = @{ ok = $false; error = $_.Exception.Message } }
     $by = [Text.Encoding]::UTF8.GetBytes(($out | ConvertTo-Json -Depth 5 -Compress)); $rs.ContentType = 'application/json; charset=utf-8'; $rs.OutputStream.Write($by, 0, $by.Length)
   } catch { Write-Host $_.Exception.Message } finally { try { $rs.Close() } catch {} }

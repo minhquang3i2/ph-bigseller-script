@@ -9,6 +9,13 @@ for (let i = 0; i < 40; i++) db[1000 + i] = { id: 1000 + i, trackingNo: tr(i), p
 const range = (a, b) => Array.from({ length: b - a }, (_, i) => 1000 + a + i);
 const byGoods = (a, b) => { const g = [0, 1].map(k => range(a, b).filter(i => i % 2 === k)); return (g[1].length > g[0].length && g[1].length > 2 ? [g[1], g[0]] : g).flat().join(); };
 const SLS = { SL2612280001: range(0, 5).reverse(), SL2612280002: range(5, 10), SL2612280003: range(10, 15) };
+// PDF nhỏ giống kiểu iText: mỗi trang một chữ, nén Flate.
+const zlib = require('zlib'), pdf = texts => {
+  const o = [], add = (h, d) => { o.push(d ? Buffer.concat([Buffer.from(`${o.length + 1} 0 obj\n<<${h}/Length ${d.length}>>stream\n`), d, Buffer.from('\nendstream\nendobj\n')]) : Buffer.from(`${o.length + 1} 0 obj\n<<${h}>>\nendobj\n`)); };
+  add('/Type/Catalog/Pages 2 0 R'); add(`/Type/Pages/Count ${texts.length}/Kids[${texts.map((_, i) => 4 + i * 2 + ' 0 R').join(' ')}]`); add('/Type/Font/Subtype/Type1/BaseFont/Helvetica');
+  texts.forEach((t, i) => { add(`/Type/Page/Parent 2 0 R/Resources<</Font<</F1 3 0 R>>>>/Contents ${5 + i * 2} 0 R`); add('/Filter/FlateDecode', zlib.deflateSync(Buffer.from(`BT /F1 9 Tf (${t}) Tj ET`))); });
+  return Buffer.concat([Buffer.from('%PDF-1.4\n'), ...o]);
+}, W = { calls: [], by: {}, two: 0, blind: 0, fail: 0, busy: 0, held: {}, n: 0 };
 const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] = t; c[21] = l; return c.join('\t'); };
 (async () => {
   const b = await chromium.launch(), ctx = await b.newContext(); let fail = 0, errs = 0;
@@ -19,8 +26,9 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
     if (/localhost:21420/.test(r.request().url())) {
       if (!H.on) return r.abort();
       const u = new URL(r.request().url()), R = o => r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(o) });
-      if (u.pathname === '/ping') return R(Object.assign({ ok: true, version: '1.0', printers: [] }, H.auto === undefined ? {} : { autostart: H.auto }));
+      if (u.pathname === '/ping') return R(Object.assign({ ok: true, version: '1.0', printers: H.pdf ? [{ name: 'P1' }, { name: 'P2' }, { name: 'P3' }] : [] }, H.pdf ? { pdf: true } : {}, H.auto === undefined ? {} : { autostart: H.auto }));
       if (u.pathname === '/autostart') { if (H.autoErr) return R({ ok: false, error: H.autoErr }); H.auto = JSON.parse(r.request().postData()).on; return R({ ok: true, autostart: H.auto }); }
+      if (u.pathname === '/pdf') { const id = 'pdf' + (++W.n); W.held[id] = r.request().postDataBuffer().toString('latin1'); return R({ ok: true, id }); }
       if (u.pathname === '/print') {
         const j = JSON.parse(r.request().postData());
         if (!H.jobs[j.id]) { H.jobs[j.id] = { state: 'printing', done: 0, pages: j.orders.length }; H.seq.push(j); H.live++; H.max = Math.max(H.max, H.live); setTimeout(() => { H.live--; Object.assign(H.jobs[j.id], H.err ? { state: 'error', done: 2, error: H.err } : { state: 'done' }); }, 600); }
@@ -33,9 +41,12 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
       return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/json', body: JSON.stringify(j.list ? { ok: true, file: 'F', orders: ids.map(t => [t]) } : { ok: true, file: 'F', lists: { ['SL-' + T + '-55']: ids.join() }, people: { ['SL-' + T + '-55']: ['ANA', 'BEN'] } }) });
     }
     const u = r.request().url(), q = new URLSearchParams(r.request().postData() || ''), J = o => r.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
+    if (/b1\.bigseller\.pro/.test(u)) { const ids = W.by[/(\d+)\.pdf/.exec(u)[1]]; return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'application/pdf', body: pdf(ids.flatMap(i => [W.blind === i ? 'no text' : 'Order ' + db[i].platformOrderId + 'X' + db[i].trackingNo, ...(W.two === i ? ['page two'] : [])])) }); }
+    if (/abel\/many/.test(u)) { const B = JSON.parse(r.request().postData()); if (W.busy-- > 0) return J({ code: -1, msg: 'The request is too frequent. Please try again later' }); const ids = B.orderIds.map(Number); W.calls.push(ids); W.by[B.mark] = ids; return J({ code: 0 }); }
+    if (/getOrderPrintProgress/.test(u)) { const m = new URL(u).searchParams.get('mark'); return J({ code: 0, data: W.by[m].includes(W.fail) ? { code: 200, status: 'build_failed', error: 'no label' } : { code: 200, status: 'upload_completed', fileUrl: 'http://b1.bigseller.pro/x/' + m + '.pdf' } }); }
     if (/getPuidNew/.test(u)) return J({ code: 0, data: { encryptId: 'e', uid: 1 } });
     if (/orderByPackingListNo/.test(u)) return J({ code: 0, data: (SLS[q.get('packingListNo')] || []).map(i => db[i]) });
-    if (/beforeCheck/.test(u)) return J({ code: 0, data: { allList: q.get('orderIdList').split(',').map(Number).sort().map(i => ({ orderId: i, trackingNo: db[i].trackingNo, supportPrint: db[i].state === 'processing' && !db[i].why, reason: db[i].why || '', printed: true, platformOrderId: db[i].platformOrderId })) } });
+    if (/beforeCheck/.test(u)) return J({ code: 0, data: { allList: q.get('orderIdList').split(',').map(Number).sort().map(i => ({ orderId: i, trackingNo: db[i].trackingNo, supportPrint: db[i].state === 'processing' && !db[i].why, reason: db[i].why || '', printed: true, platformOrderId: db[i].platformOrderId, platform: i % 3 ? 'tiktok' : 'shopee', shippingCarrierName: 'JT', templateType: 'self' })) } });
     if (/operate\/log/.test(u)) {
       const id = +new URL(u).searchParams.get('id'); logs++; if (r.request().headers().language !== 'en_US') bad.push('log không tiếng Anh'); if (P.logFail-- > 0) return J({ code: -1, msg: P.logMsg || 'busy' });
       const L = [{ contentKey: 'Print Summary List', operateDate: '28/12/2026 23:02:06', userName: 'admin@1' }, { contentKey: 'Mark as shipping label printed successfully', operateDate: '28/12/2026 22:23:27', userName: 'admin@1' }];
@@ -168,6 +179,24 @@ const printed = new Set(), row = (t, l) => { const c = Array(22).fill(''); c[0] 
   H.err = ''; await btn('Print all 5 again'); check('helper: in lại được', /^ok/.test(await top()) && H.seq.length === 6);
   await p.evaluate(() => { document.querySelector('[data-ps="setup"]').open = true; }); await p.click('[data-ps="t1"]'); await p.waitForTimeout(200);
   check('tem số máy ra đúng máy', H.seq[6] && H.seq[6].printer === 'P1' && H.seq[6].title.code === 'PRINTER-2' && !H.seq[6].orders.length);
+  // helper 1.5: lấy tem thẳng từ BigSeller, không qua plugin
+  const nJobs = jobs.length, real = j => j.pdfs.map(e => { const s = W.held[e.id], t = []; for (const m of s.matchAll(/stream\n([\s\S]*?)\nendstream/g)) t.push(zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString().replace(/^.*\((.*)\).*$/, '$1')); return (e.pages || t.map((_, i) => i + 1)).map(p => t[p - 1]).join('+'); }).join(), want = (j, f) => j.orders.map(c => { const o = Object.values(db).find(x => x.platformOrderId === c), t = 'Order ' + c + 'X' + o.trackingNo; return f ? f(c, t) : t; }).join();
+  H.pdf = true; P.on = false; marks.length = 0; printed.clear(); W.busy = 2; await p.evaluate(() => { __bssgPS.WEB_BUSY_MS = 50; __bssgPS.WEB_POLL_MS = 30; __bssgPS.WEB_CHUNK = 3; });
+  await scan('SL2612280001'); await idle(); let hj = H.seq[H.seq.length - 1];
+  check('1.5: plugin tắt vẫn in được, không gọi plugin', /^ok/.test(await top()) && jobs.length === nJobs, await top());
+  check('1.5: đúng tem của đúng đơn, đúng thứ tự', hj.pdfs.length === 5 && real(hj) === want(hj), real(hj));
+  check('1.5: gộp theo sàn và hãng', W.calls.length === 3 && W.calls.every(a => new Set(a.map(i => i % 3 ? 1 : 0)).size === 1), JSON.stringify(W.calls));
+  check('1.5: đánh dấu đã in đúng 1 lần, đủ đơn', marks.length === 1 && marks[0].split(':')[1].split(',').length === 5 && /^9:/.test(marks[0]), marks.join(' '));
+  W.calls.length = 0; W.two = 1002; await scan('SL2612280001'); await idle(); if (/ALREADY/.test(await top())) { await btn('Print all 5 again'); } hj = H.seq[H.seq.length - 1];
+  check('1.5: đơn có tem 2 trang', real(hj) === want(hj, (c, t) => t + (c === db[1002].platformOrderId ? '+page two' : '')), real(hj)); W.two = 0;
+  W.calls.length = 0; W.blind = 1001; printed.clear(); await scan('SL2612280001'); await idle(); if (/ALREADY/.test(await top())) await btn('Print all 5 again'); hj = H.seq[H.seq.length - 1];
+  check('1.5: trang không đọc được mã → lấy lại từng đơn', real(hj) === want(hj, (c, t) => c === db[1001].platformOrderId ? 'no text' : t) && W.calls.some(a => a.length === 1 && a[0] === 1001), real(hj)); W.blind = 0;
+  let nh = H.seq.length; marks.length = 0; W.fail = 1003; await scan('SL2612280001'); await idle(); if (/ALREADY/.test(await top())) await btn('Print all 5 again');
+  check('1.5: một tem lỗi → không in gì, không đánh dấu, nói rõ đơn nào', H.seq.length === nh && !marks.length && /NOT ON PAPER.*OD3.*Try again/.test(await top()), await top()); W.fail = 0;
+  await btn('Try again'); check('1.5: thử lại → in đủ', H.seq.length === nh + 1 && real(H.seq[nh]) === want(H.seq[nh]) && marks.length === 1, await top());
+  H.err = 'Out of paper'; marks.length = 0; await scan('SL2612280001'); await idle(); if (/ALREADY/.test(await top())) await btn('Print all 5 again');
+  check('1.5: máy in dừng giữa chừng → báo và vẫn đánh dấu', /stopped at 2 of 5/.test(await top()) && marks.length === 1, await top()); H.err = '';
+  P.on = true; H.pdf = false;
   // tự mở cùng Windows
   const reopen = async () => { await p.click('[data-bssg="ps-btn"]'); await p.click('[data-bssg="ps-btn"]'); await p.waitForTimeout(150); }, auto = () => p.evaluate(() => [document.querySelector('[data-ps="autobox"]').style.display, document.querySelector('[data-ps="auto"]').checked].join());
   await reopen(); check('helper cũ → không hiện ô tự mở', await auto() === 'none,false', await auto());

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.10
+// @version      5.11
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.10';
+  window.__phmpLoader = '5.11';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.10' };
+  var bundled = { v: '5.11' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.10
+// @version      5.11
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.10';
+  var VERSION = '5.11';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -1632,6 +1632,7 @@
   //   ra máy in đã chọn. Mỗi máy in một hàng riêng nên 3 máy chạy cùng lúc, sticker tiêu đề nằm cuối cùng một lệnh in. Không có helper thì plugin in thẳng như cũ.
   //   Không tự gửi lại khi không chắc đã in tới đâu: đọc lại cờ «đã in» rồi để người dùng quyết định.
   var PS = {
+    LABEL_URL: '/api/v1/print/print/', PROGRESS_URL: '/api/v1/print/print/getOrderPrintProgress.json', WEB_CHUNK: 25, WEB_LINES: 4, WEB_POLL_MS: 600, WEB_MAX_MS: 120000, WEB_BUSY_MS: 1500, WEB_BUSY_MAX: 60,
     LOG_URL: '/api/v1/order/operate/log.json', REAL: /^auto mark .*label printed/i, LOG_WAIT_MS: 700, LOG_BUSY_MAX: 60, DONE_KEY: 'bssg_ps_done_v1',
     WS: 'ws://localhost:21319', PUID_URL: '/api/v1/print/getPuidNew.json', SL_URL: '/api/v1/order/orderByPackingListNo.json', CHECK_URL: '/api/v1/order/scanPrint/beforeCheck.json',
     SLOT_KEY: 'bssg_ps_slots', WAS_KEY: 'bssg_ps_was', BACK_MS: 1500, COLORS: ['#1d4ed8', '#c2410c', '#15803d', '#7e22ce'], IDLE_MS: 30000, CONFIRM: true, AGAIN_MS: 5000, TITLE_KEY: 'bssg_ps_title', MIN_VER: '1.2.6.3', HELPER: 'http://localhost:21420', EXPORT: 'Batch Export', POLL_MS: 700,
@@ -1671,6 +1672,122 @@
       return psCall(w, 'getPrinter', null, ['getPrinter', 'getPrinterResponse']).then(function (m) { w.close(); return Array.isArray(m.data) ? m.data : []; }, function (e) { w.close(); throw e; });
     });
   }
+  // ----- lấy tem thẳng từ BigSeller, không qua plugin (helper 1.5+) -----
+  // Đường «Batch Export» của plugin mở hộp «Select an export location» sau mỗi list và không tắt được (29/12) → dùng đường in PDF thường của BigSeller.
+  // Đo 29/12: gộp 50 đơn cùng sàn cùng hãng mất ~15 giây; từng đơn một ~0,6 giây nhưng gọi dồn thì bị chặn; trộn hãng thì bị từ chối. Đường này KHÔNG đánh dấu «đã in».
+  // Trang nào của đơn nào: đọc mã đơn trong lớp chữ của PDF. Không chắc 100% thì bỏ bản gộp, lấy lại từng đơn một.
+  function psLabel(list) {      // các đơn cùng sàn, cùng hãng → ArrayBuffer của PDF
+    var mark = '' + Date.now() + Math.floor(Math.random() * 1000000), x = list[0], end = Date.now() + PS.WEB_MAX_MS, busy = 0, lost = 0;
+    var body = { orderIds: list.map(function (o) { return String(o.orderId); }), mark: mark };
+    if (/lazada/i.test(x.platform || '')) body.isLazada = true;
+    function start() {
+      return mpPost(PS.LABEL_URL + (x.templateType === 'self' ? 'selfLabel' : 'label') + '/many.json', body).catch(function (e) {
+        if (!/frequent|busy|频繁|thường xuyên/i.test(String(e.message)) || ++busy > PS.WEB_BUSY_MAX) throw e;
+        return mpSleep(PS.WEB_BUSY_MS).then(start);
+      });
+    }
+    function poll() {
+      if (Date.now() > end) throw new Error('BigSeller is too slow.');
+      return fetch(PS.PROGRESS_URL + '?mark=' + mark + '&type=lable', { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (j) { lost = 0; return j; }, function (e) { if (++lost > 5) throw e; return {}; }).then(function (j) {
+        var d = j.data && typeof j.data === 'object' ? j.data : j, st = String(d.status || '');
+        if (d.fileUrl && /^(finish|upload_completed)$/.test(st)) return String(d.fileUrl).replace(/^http:/, 'https:');
+        if (/fail/.test(st)) throw new Error(String(d.error || 'BigSeller could not make this sticker.'));
+        return mpSleep(PS.WEB_POLL_MS).then(poll);
+      });
+    }
+    function load(url, n) {
+      return fetch(url).then(function (r) { if (!r.ok) throw new Error('Sticker file: ' + r.status); return r.arrayBuffer(); }).catch(function (e) { if (n >= 3) throw e; return mpSleep(1000).then(function () { return load(url, n + 1); }); });
+    }
+    return start().then(function () { end = Date.now() + PS.WEB_MAX_MS; return poll(); }).then(function (u) { return load(u, 1); });
+  }
+  // Chữ của từng trang. Chỉ hiểu kiểu PDF mà BigSeller tạo (iText); gặp gì lạ thì ném lỗi, nơi gọi sẽ lấy từng đơn một.
+  function psPdfText(buf) {
+    var u = new Uint8Array(buf), s = new TextDecoder('latin1').decode(u), ob = {}, fonts = {}, re = /(?:^|[\r\n])(\d+) 0 obj/g, m;
+    while ((m = re.exec(s))) {
+      var a = m.index + m[0].length, e = s.indexOf('endobj', a), st = s.indexOf('stream', a), has = st > 0 && st < e;
+      ob[m[1]] = { h: s.slice(a, has ? st : e), at: has ? st + (s.charAt(st + 6) === '\r' ? 8 : 7) : 0 };
+      if (has) { var ln = /\/Length (\d+)(?! 0 R|\d)/.exec(ob[m[1]].h); if (ln) re.lastIndex = ob[m[1]].at + Number(ln[1]); }
+    }
+    function all(rx, t) { var o = [], x; while ((x = rx.exec(t))) o.push(x); return o; }
+    function data(n) {
+      var o = ob[n]; if (!o || !o.at) return Promise.resolve('');
+      if (!o.p) {
+        var l = /\/Length (\d+)( 0 R)?/.exec(o.h), b = u.slice(o.at, o.at + Number(l[2] ? ob[l[1]].h : l[1]));
+        o.p = (/FlateDecode/.test(o.h) ? new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('deflate'))).arrayBuffer() : Promise.resolve(b)).then(function (x) { return new TextDecoder('latin1').decode(x); });
+      }
+      return o.p;
+    }
+    function chars(hex) { return hex.match(/.{4}/g).map(function (c) { return String.fromCharCode(parseInt(c, 16)); }).join(''); }
+    function cmap(n) {
+      return data(n).then(function (t) {
+        var r = {};
+        all(/beginbfchar([\s\S]*?)endbfchar/g, t).forEach(function (b) { all(/<(\w+)>\s*<(\w+)>/g, b[1]).forEach(function (p) { r[parseInt(p[1], 16)] = chars(p[2]); }); });
+        all(/beginbfrange([\s\S]*?)endbfrange/g, t).forEach(function (b) { all(/<(\w+)>\s*<(\w+)>\s*<(\w+)>/g, b[1]).forEach(function (p) { var x = parseInt(p[1], 16), y = parseInt(p[2], 16), z = parseInt(p[3], 16); for (var i = x; i <= y; i++) r[i] = String.fromCharCode(z + i - x); }); });
+        return r;
+      });
+    }
+    function dict(h, k) {      // «/Font << … >>» hoặc «/Font 12 0 R»
+      var i = h.indexOf('/' + k); if (i < 0) return '';
+      var v = h.slice(i + k.length + 1), r = /^\s*(\d+) 0 R/.exec(v), d = 0, j;
+      if (r) return ob[r[1]].h;
+      for (j = 0; j < v.length; j++) { var w = v.substr(j, 2); if (w === '<<') { d++; j++; } else if (w === '>>') { d--; j++; if (!d) break; } }
+      return v.slice(0, j + 1);
+    }
+    function font(n) { return fonts[n] || (fonts[n] = Promise.resolve().then(function () { var h = ob[n].h, t = /\/ToUnicode (\d+)/.exec(h); return (t ? cmap(t[1]) : Promise.resolve(null)).then(function (map) { return { two: /Identity-H/.test(h), map: map }; }); })); }
+    function text(h, parts, deep) {
+      var res = dict(h, 'Resources') || h, F = {}, X = {}, out = [];
+      all(/\/([\w.+-]+) (\d+) 0 R/g, dict(res, 'XObject')).forEach(function (x) { X[x[1]] = x[2]; });
+      return Promise.all(all(/\/([\w.+-]+) (\d+) 0 R/g, dict(res, 'Font')).map(function (x) { return font(x[2]).then(function (f) { F[x[1]] = f; }); })).then(function () { return Promise.all(parts.map(data)); }).then(function (ts) {
+        var f = null;
+        all(/\/([\w.+-]+) [\d.]+ Tf|\/([\w.+-]+) Do\b|\(((?:\\[\s\S]|[^\\()])*)\)|<([0-9A-Fa-f]+)>|\bET\b/g, ts.join('\n')).forEach(function (x) {
+          if (x[1]) { f = F[x[1]]; return; }
+          if (x[2]) { var n = X[x[2]]; if (n && deep < 5 && /\/Form/.test(ob[n].h)) out.push(text(ob[n].h, [n], deep + 1)); return; }
+          if (x[3] === undefined && !x[4]) { out.push(' '); return; }
+          var r = x[4] ? (x[4].match(/../g) || []).map(function (c) { return String.fromCharCode(parseInt(c, 16)); }).join('')
+            : x[3].replace(/\\([0-7]{1,3}|[\s\S])/g, function (z, c) { return /^[0-7]/.test(c) ? String.fromCharCode(parseInt(c, 8)) : ({ n: '\n', r: '\r', t: '\t', b: '\b', f: '\f' })[c] || c; });
+          var o = '', i; if (f && f.two) for (i = 0; i + 1 < r.length; i += 2) o += (f.map && f.map[r.charCodeAt(i) * 256 + r.charCodeAt(i + 1)]) || ''; else for (i = 0; i < r.length; i++) o += (f && f.map && f.map[r.charCodeAt(i)]) || r.charAt(i);
+          out.push(o);
+        });
+        return Promise.all(out);
+      }).then(function (a) { return a.join(''); });
+    }
+    return Promise.resolve().then(function () {
+      var pages = [], root = Object.keys(ob).filter(function (n) { return /\/Type\s*\/Catalog/.test(ob[n].h); })[0];
+      (function walk(n) { var k = /\/Kids\s*\[([^\]]*)\]/.exec(ob[n].h); if (k) all(/(\d+) 0 R/g, k[1]).forEach(function (x) { walk(x[1]); }); else pages.push(n); })(/\/Pages (\d+)/.exec(ob[root].h)[1]);
+      return Promise.all(pages.map(function (n) { var c = /\/Contents\s*(\[[^\]]*\]|\d+ 0 R)/.exec(ob[n].h); return text(ob[n].h, all(/(\d+) 0 R/g, c[1]).map(function (x) { return x[1]; }), 0); }));
+    });
+  }
+  // → [[số trang của đơn 1], [của đơn 2], …] hoặc null khi không chắc. Đủ mọi đơn, đúng thứ tự đã xin; trang không có mã chỉ được là trang 2 của đơn ngay trước nó.
+  function psPages(texts, list) {
+    var out = list.map(function () { return []; }), now = -1;
+    for (var p = 0; p < texts.length; p++) {
+      var t = texts[p].replace(/\s+/g, '').toUpperCase(), hit = [];
+      list.forEach(function (x, i) { if ([x.platformOrderId, x.trackingNo].some(function (c) { c = String(c || '').toUpperCase(); return c.length > 5 && t.indexOf(c) >= 0; })) hit.push(i); });
+      if (hit.length > 1 || (!hit.length && now < 0)) return null;
+      if (hit.length) { if (hit[0] !== now && hit[0] !== now + 1) return null; now = hit[0]; }
+      out[now].push(p + 1);
+    }
+    return now === list.length - 1 ? out : null;
+  }
+  function psUpload(buf) {
+    return fetch(PS.HELPER + '/pdf', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: buf }).then(function (r) { return r.json(); }).then(function (j) { if (!j.ok) throw new Error(j.error || 'The sticker helper refused a sticker.'); return j.id; });
+  }
+  function psWeb(good, onProg) {      // → [{ id, pages }] theo đúng thứ tự in
+    var groups = {}, todo = [], by = {}, got = 0, dead = false;
+    good.forEach(function (x) { var k = [x.platform, x.shippingCarrierName, x.templateType].join('|'); (groups[k] = groups[k] || []).push(x); });
+    Object.keys(groups).forEach(function (k) { for (var i = 0; i < groups[k].length; i += PS.WEB_CHUNK) todo.push(groups[k].slice(i, i + PS.WEB_CHUNK)); });
+    function keep(list, buf, pages) { return psUpload(buf).then(function (id) { list.forEach(function (x, i) { by[x.orderId] = pages ? { id: id, pages: pages[i] } : { id: id }; }); got += list.length; if (!dead) onProg(got); }); }
+    function one(list) {
+      if (list.length === 1) return psLabel(list).then(function (buf) { return keep(list, buf, null); }, function (e) { throw new Error('Sticker of order ' + list[0].platformOrderId + ': ' + e.message); });
+      return psLabel(list).then(function (buf) { return psPdfText(buf).then(function (t) { return psPages(t, list); }).catch(function () { return null; }).then(function (pages) { return { buf: buf, pages: pages }; }); }, function () { return { pages: null }; }).then(function (r) {
+        if (r.pages) return keep(list, r.buf, r.pages);
+        list.forEach(function (x) { todo.push([x]); });
+      });
+    }
+    function line() { return todo.length && !dead ? one(todo.shift()).then(line) : null; }
+    function run() { var a = []; for (var i = 0; i < PS.WEB_LINES; i++) a.push(Promise.resolve().then(line)); return Promise.all(a).then(function () { return todo.length ? run() : null; }); }
+    return run().then(function () { return good.map(function (x) { if (!by[x.orderId]) throw new Error('Sticker of order ' + x.platformOrderId + ' is missing.'); return by[x.orderId]; }); }).catch(function (e) { dead = true; throw e; });
+  }
   // ----- print-helper: chương trình nhỏ trên PC, nhận PDF và in song song -----
   function psHelp(path, body) {
     return fetch(PS.HELPER + path, body ? { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=UTF-8' }, body: JSON.stringify(body) } : {}).then(function (r) { return r.json(); });
@@ -1686,13 +1803,14 @@
   function psPaper(job, f, good, near) {
     var id = job.id + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8), n = 0;
     function lost() { var e = new Error('The sticker helper stopped.'); e.unsure = true; return e; }
-    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, orders: good.map(function (x) { return x.platformOrderId; }), near: near, cuts: psCuts(job, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
+    function send() { return psHelp('/print', { id: id, printer: job.printer, name: job.name, orders: good.map(function (x) { return x.platformOrderId; }), near: near, pdfs: job.pdfs || undefined, cuts: psCuts(job, good), title: psTitleOn() ? psTitleData(job, f, good) : null }).catch(function () { if (++n > 3) throw lost(); return mpSleep(1000).then(send); }); }
     return send().then(function (j) {
       if (!j.ok) throw new Error('NOT ON PAPER: ' + j.error);
       var miss = 0;
       function look() {
         return psHelp('/job?id=' + encodeURIComponent(id)).then(function (s) { miss = 0; return s; }, function () { if (++miss > 10) throw lost(); return null; }).then(function (s) {
           if (s && !s.ok) throw lost();
+          if (s && s.done > 0 && job.onPaper) job.onPaper();
           if (s && s.state === 'done') return;
           if (s && s.state === 'error') { var e = new Error('The printer stopped at ' + s.done + ' of ' + s.pages + ': ' + s.error + '.'); e.unsure = true; throw e; }
           if (s) psSet(job, s.state === 'waiting' ? 'Waiting for this printer…' : 'Sending to the printer ' + s.done + ' of ' + (s.pages || good.length));
@@ -1878,7 +1996,7 @@
 
   // ----- một list -----
   function psRun(job) {
-    var f, all, good, canceled = 0, helper = null, printer = job.printer;
+    var f, all, good, canceled = 0, helper = null, web = false, marked = null, printer = job.printer;
     psSet(job, 'Checking…');
     return psFind(job).then(function (x) { f = x; return psCheck(f.ids); }).then(function (a) {
       all = a;
@@ -1921,8 +2039,15 @@
           (left.length ? [['Print only the ' + left.length + ' not printed', { only: left, some: true }]] : []).concat([['Print all ' + good.length + ' again', { again: true, some: true }]]));
       }
       job.count = good.length; job.canceled = canceled;
-      return psHasHelper().then(function (h) { helper = h; if (h) printer = PS.EXPORT; return mpPostRetry(PS.PUID_URL, {}, false); });
+      return psHasHelper().then(function (h) { helper = h; web = !!(h && h.pdf && !(job.opt && job.opt.plugin)); if (web) return null; if (h) printer = PS.EXPORT; return mpPostRetry(PS.PUID_URL, {}, false); });
     }).then(function (j) {
+      job.pdfs = null; job.onPaper = null;
+      if (web) {
+        psSet(job, 'Getting stickers 0 of ' + good.length);
+        return psWeb(good, function (n) { psSet(job, 'Getting stickers ' + n + ' of ' + good.length); }).then(function (p) { job.pdfs = p; return { files: [] }; }, function (e) {
+          throw psAsk('NOT ON PAPER. ' + e.message, [['Try again', job.opt || {}], ['Use the BigSeller print plugin', Object.assign({}, job.opt || {}, { plugin: true })]]);
+        });
+      }
       var d = (j && j.data) || {}, t0 = Date.now();
       if (!d.encryptId || !d.uid) throw new Error('BigSeller did not give the print key. Reload this page and scan again.');
       function go() {
@@ -1945,6 +2070,7 @@
       }
       return go();
     }).then(function (r) {
+      if (web) return '';
       if (r.err) { var e = new Error(r.err + ' of ' + good.length + ' stickers did not print.'); e.unsure = true; e.done = r.files.map(function (x) { return x.orderId; }); throw e; }
       // Plugin tự đánh dấu «đã in» ngay khi xuất xong PDF → từ đây lỗi gì cũng phải báo rõ là CHƯA ra giấy.
       job.near = String((r.files[0] || {}).localFile || '');      // cho helper biết plugin cài ở đâu trên máy này
@@ -1959,7 +2085,14 @@
       if (!helper) return psFinish(warn);
       // Plugin đã rảnh: cho list kế tiếp chạy, phần ra giấy tự chạy riêng theo từng máy in.
       psSet(job, 'Sending to the printer…');
-      job.paper = psPaper(job, f, good, job.near).then(function () { psLogAdd(job, good.length); psSet(job, psDoneText() + warn, warn ? 'warn' : 'ok'); }, function (e) {
+      // Đường không qua plugin: chưa ai đánh dấu «đã in». Đánh dấu một lần, ngay khi tờ đầu tiên đã sang máy in, để máy khác quét cùng list thì được cảnh báo.
+      function mark() {
+        if (!web) return Promise.resolve(warn);
+        return marked || (marked = mpPostRetry(MP.MARK_URL, 'orderIds=' + encodeURIComponent(good.map(function (x) { return x.orderId; }).join(',')) + '&markCode=9&markType=auto', true).then(function () { return ''; }, function () { return ' BigSeller did not save the printed mark.'; }));
+      }
+      job.onPaper = mark;
+      job.paper = psPaper(job, f, good, job.near).then(mark).then(function (warn) { job.pdfs = null; psLogAdd(job, good.length); psSet(job, psDoneText() + warn, warn ? 'warn' : 'ok'); }, function (e) {
+        job.pdfs = null; if (e.unsure) mark();
         job.ask = [['Print all ' + good.length + ' again', { again: true, some: true }]];
         psSet(job, e.message + (e.unsure ? ' Count the stickers and check the printer.' : ''), 'stop');
       });
@@ -2163,7 +2296,9 @@
       .catch(function (e) { box.checked = !on; psMsg(e.message); }).then(function () { box.disabled = false; });
   }
   function psLoadPrinters() {
-    return Promise.all([psPrinters(), psHasHelper()]).then(function (x) {
+    return psHasHelper().then(function (h) {      // helper 1.5+ tự biết máy in, plugin tắt cũng được
+      return psPrinters().then(function (a) { return [a, h]; }, function (e) { if (h && h.pdf && h.printers.length) return [h.printers.map(function (p) { return p.name; }), h]; throw e; });
+    }).then(function (x) {
       var a = x[0].filter(function (n) { return n !== PS.EXPORT; }), s = psSlots(), off = {};
       ((x[1] && x[1].printers) || []).forEach(function (p) { off[p.name] = p.offline; });
       psQ('mode').textContent = x[1] ? 'All printers can work at the same time.' : 'One list at a time: the sticker helper is not running on this computer.';
