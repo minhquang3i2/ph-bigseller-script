@@ -3037,19 +3037,26 @@
     return out;
   }
   function lsRead(today, onProg) {
-    var by = {}, page, pass = 0, need;
-    function call() {
+    var by = {}, pass = 0, need, done;
+    function call(page) {
       return mpPostRetry(MP.LIST_URL, { status: 'processing', searchType: 'orderNo', searchContent: '', inquireType: 2, timeType: 3, days: '', beginDate: mnl(Date.now() - LS.DAYS * 86400000).slice(0, 10), endDate: mnl(Date.parse(today + 'T00:00:00+08:00') - 86400000).slice(0, 10),
         historyOrder: 0, packState: '3', hasLable: '', printLabelMark: 1, desc: 0, orderBy: 'orderCreateTime', waveSearchType: 2, allOrder: false, warehouseIdList: [PK.WAREHOUSE], pageNo: page, pageSize: MP.PAGE_SIZE }).then(function (j) {
         var pg = j && j.data && j.data.page; if (!pg || !pg.rows) throw new Error('BigSeller did not send the order list.');
         pg.rows.forEach(function (r) { if (Number(r.warehouseId) === PK.WAREHOUSE && slState(r) === 'processing' && String(r.printLabelMark) === '1') by[r.id] = r; });
-        need = Number(pg.totalSize || 0); onProg(Math.min(need, page * MP.PAGE_SIZE), need, pass);
+        need = Number(pg.totalSize || 0);
         if (need > LS.MAX_PAGES * MP.PAGE_SIZE) throw new Error('Too many orders (' + need + ').');
-        if (pg.rows.length && page * MP.PAGE_SIZE < need) { page++; return mpSleep(LS.PAUSE_MS).then(call); }
       });
     }
-    // Hãng lấy hàng trong lúc đang đọc thì danh sách trôi lên, vài đơn bị nhảy qua → thiếu thì đọc lại một lượt rồi gộp.
-    function go() { page = 1; return call().then(function () { var a = Object.keys(by); if (a.length >= need) return a.map(function (k) { return by[k]; }); if (++pass > 2) throw new Error('Read only ' + a.length + ' of ' + need + ' orders. Read again.'); return go(); }); }
+    // Đọc từ trang CUỐI về trang đầu: hãng lấy hàng trong lúc đang đọc thì đơn phía sau dồn lên trang trước, là trang chưa đọc → không nhảy qua đơn nào.
+    // Đọc xuôi thì mỗi đơn được lấy đi làm sót một đơn, mà tổng vẫn khớp nên không biết.
+    function go() {
+      done = 0;
+      return call(1).then(function () {
+        var page = Math.ceil(need / MP.PAGE_SIZE), all = page;
+        function next() { onProg(Math.min(need, done++ * MP.PAGE_SIZE), need, pass); if (page < 1 || all < 2) return; return mpSleep(LS.PAUSE_MS).then(function () { return call(page--); }).then(next); }
+        return next();
+      }).then(function () { var a = Object.keys(by); if (a.length >= need) return a.map(function (k) { return by[k]; }); if (++pass > 2) throw new Error('Read only ' + a.length + ' of ' + need + ' orders. Read again.'); return go(); });
+    }
     return go();
   }
   function lsQ(k) { return lsBox.querySelector('[data-ls="' + k + '"]'); }
@@ -3119,7 +3126,7 @@
     if (!lsBox) {
       lsBox = mpEl('div', 'position:fixed;left:50%;top:5vh;transform:translateX(-50%);z-index:2147483602;width:680px;max-width:94vw;max-height:88vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:4px solid #b91c1c;border-radius:10px;padding:14px 18px;font:14px/1.45 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35)');
       lsBox.setAttribute('data-bssg', 'ls-box');
-      lsBox.innerHTML = '<div style="font-weight:800;font-size:22px">Late list <span style="float:right;cursor:pointer;font-size:24px" data-ls="close">&times;</span></div><div>Orders printed yesterday or earlier that are still in Shipping. Reading takes about 2 minutes. It changes nothing.</div>' +
+      lsBox.innerHTML = '<div style="font-weight:800;font-size:22px">Late list <span style="float:right;cursor:pointer;font-size:24px" data-ls="close">&times;</span></div><div>Orders printed yesterday or earlier that are still in Shipping. Reading takes 2 to 5 minutes. It changes nothing.</div>' +
         '<label style="display:block;margin-top:8px;font-weight:700">Product codes still out of stock (one per line)<textarea data-ls="oos" style="width:100%;height:60px;box-sizing:border-box;font:13px monospace"></textarea></label><div data-ls="btns"></div>' +
         '<div data-ls="msg" style="margin:8px 0;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere"></div><div data-ls="out"></div><div style="color:#888;font-size:11px">v' + VERSION + ' · test</div>';
       var b = mpButton('Read orders', true); b.setAttribute('data-ls', 'read'); b.addEventListener('click', lsStart); lsQ('btns').appendChild(b);

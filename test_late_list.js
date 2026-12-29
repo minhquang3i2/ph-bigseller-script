@@ -16,7 +16,7 @@ const T = {
   m1: mk({ platform: 'manual', trackingNo: 'TESTPACK1' }), m2: mk({ platform: 'manual', trackingNo: 'TESTPACK2' }), m3: mk({ platform: 'manual', trackingNo: 'TESTPACK3' }), m4: mk({ platform: 'manual', trackingNo: 'TESTPACK4' })
 };
 const base = id, db = Object.values(T); for (let i = 0; i < 620; i++) db.push(mk({ shippingCarrierName: 'J&T' }));
-let drop = false, lie = false; const writes = [];
+let leave = false, reads = 0, drop = false, lie = false; const writes = [];
 (async () => {
   const b = await chromium.launch(), ctx = await b.newContext({ timezoneId: 'America/New_York' }); let fail = 0, errs = 0;
   const check = (n, ok, x) => { console.log((ok ? 'PASS ' : 'FAIL ') + n + (x !== undefined ? '  — ' + x : '')); if (!ok) fail++; };
@@ -28,6 +28,7 @@ let drop = false, lie = false; const writes = [];
       const q = JSON.parse(r.request().postData()); let a;
       if (q.searchContent) { const w = q.searchContent.split(','); a = db.filter(x => w.includes(x.platformOrderId)); }
       else { if (q.timeType !== 3 || q.printLabelMark !== 1 || q.packState !== '3' || q.endDate !== mnl(1) || String(q.warehouseIdList) !== '22168') writes.push({ badQuery: q }); a = db.slice(); }
+      if (leave && !q.searchContent && ++reads === 3) { for (const k of ['wait', 'late', 'oos']) db.splice(db.indexOf(T[k]), 1); a = db.slice(); }
       const total = a.length; a = a.slice((q.pageNo - 1) * q.pageSize, q.pageNo * q.pageSize); if (drop && q.pageNo === 2) { a = a.slice(5); if (drop !== 'always') drop = false; }
       return json({ code: 0, data: { page: { totalSize: total, rows: a } } });
     }
@@ -59,6 +60,11 @@ let drop = false, lie = false; const writes = [];
   check('mỗi đơn đúng một nhóm, đơn in lại hôm nay không có', (await Promise.all(['late', 'oos', 'noscan', 'wait', 'find', 'ask'].map(g))).reduce((a, x) => a + x, 0) === db.length - 1);
   await p.check('[data-car="STO"]'); check('xác nhận STO đã quét → vào late, J&T vẫn chờ', (await g('late')) === 9 && (await g('noscan')) === 620);
   await p.fill($('oos'), ''); check('hàng đã về → vào late ngay', (await g('late')) === 11 && (await g('oos')) === 0);
+  // hãng lấy 3 đơn ở đầu danh sách giữa lúc đang đọc: không được sót đơn nào khác
+  const back = db.slice(); leave = true; reads = 0; m = await read(); leave = false;
+  const seen = (await copy('noscan')).split(','), must = back.filter(x => !['wait', 'late', 'oos'].some(k => T[k] === x) && !['cancel', 'noTrack', 'today', 'find', 'noTime', 'stale', 'noscan2'].some(k => T[k] === x)).map(x => x.platformOrderId);
+  check('hãng lấy hàng trong lúc đọc: không sót đơn', must.every(x => seen.includes(x)), m + ' thiếu ' + must.filter(x => !seen.includes(x)).length);
+  db.length = 0; db.push(...back); await read(); await p.check('[data-car="SPX"]'); await p.check('[data-car="STO"]');
   check('đọc và tách: không ghi gì', !writes.length, JSON.stringify(writes));
   // giữa lúc xem và lúc bấm: m2 vừa được quét đóng, m3 bị huỷ
   T.m2.labelList = M; T.m3.state = 'canceled'; T.m3.viewStatus = 'Canceled';
