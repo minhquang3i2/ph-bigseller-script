@@ -59,6 +59,20 @@ With helper 1.5 or newer the page gets the stickers straight from BigSeller (one
 
 Without the helper the stickers print one list at a time.
 
+## Test tools (hidden)
+
+Unfinished features sit together behind one button. Open the Orders page once with `#phtest=on` at the end to see **Test tools** on that computer. `#phtest=off` hides it. For developers: a feature adds itself with `ttAdd('Name', openFunction)`.
+
+### Late list
+
+Lists the Bulacan orders printed yesterday or earlier that are still in Shipping. Reading changes nothing.
+
+- **LATE**: no PACKED SCAN mark, make them again.
+- **Product still out of stock**: contains a code typed in the box.
+- **Packed or not is unknown**: tick a courier only when all its packed parcels were scanned. Orders of a courier without a tick never go to LATE.
+- **Packed, waiting for the courier** and **Packed more than 1 day ago**: do not make them again.
+- **Send back to a new round** clears the printed mark. Locked: it works only with manual test orders (`LS.REAL`).
+
 ## Packed scan (test, off)
 
 Scan the sticker of each packed parcel. The order gets the mark **PACKED SCAN** in BigSeller and stays in Shipping. It does not ship the order and does not change the printed mark.
@@ -69,8 +83,8 @@ Works only on a computer that opened the Orders page once with `#phpacked=on` at
 2. Scan. Green = saved. Yellow = nothing to do (already packed, already with the courier). Red = stop, read the text, give the parcel to the admin.
 3. Wrong parcel: click **Remove a mark**, then scan that parcel.
 
-- BigSeller does not record who set a mark. Name and time are kept on this computer for 7 days (**Copy list**).
-- The mark stays after void and revert. Remove it when an order goes back to a new round.
+- Name and time are saved in the pick note of the order (`Packed: Name 2026-12-29 14:50`, Manila time), so every computer sees them. This computer also keeps its own list for 7 days (**Copy list**).
+- The mark stays after void and revert. When the order was printed again after the scan, the old mark does not count: scan the parcel again.
 
 ## For developers
 
@@ -78,5 +92,5 @@ Works only on a computer that opened the Orders page once with `#phpacked=on` at
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_pickup_download.js`, `node test_packed_scan.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_pickup_download.js`, `node test_packed_scan.js`, `node test_late_list.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

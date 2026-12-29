@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.12
+// @version      5.13
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.12';
+  window.__phmpLoader = '5.13';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.12' };
+  var bundled = { v: '5.13' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.12
+// @version      5.13
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.12';
+  var VERSION = '5.13';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -322,7 +322,7 @@
   window.__phmpIdle = function () {
     if (Date.now() - lastInput <= 180000) return false;
     // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
-    if (mpBusy || slBusy || slWait || slPlan || mpFound || pdBusy || pkBusy || pkQueue.length || pkMem) return false;
+    if (mpBusy || slBusy || slWait || slPlan || mpFound || pdBusy || pkBusy || pkQueue.length || pkMem || lsBusy || (lsRows && lsBox.style.display !== 'none')) return false;
     if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.state === 'look' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
     if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
     var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
@@ -2867,7 +2867,7 @@
   //   Bật trên MỘT máy: mở …/web/order/index.htm#phpacked=on. Tắt: #phpacked=off.
   //   Chủ dự án chọn 29/12: dùng Mark, không dùng Scan to Ship (Scan to Ship không hoàn tác được). Đơn vẫn ở Shipping, cờ «đã in» giữ nguyên, quét nhầm thì gỡ mark.
   //   Mark tìm theo TÊN trong cài đặt BigSeller. Đã có sẵn mark cũ «PACKED» đang tắt, là mark khác, không dùng.
-  //   Nhật ký BigSeller không ghi ai gắn mark → máy này tự lưu tên + giờ. Mark còn nguyên khi void rồi hoàn đơn: đơn đi lại vòng mới phải gỡ mark.
+  //   Nhật ký BigSeller không ghi ai gắn mark → tự lưu tên + giờ. Mark còn nguyên khi void rồi hoàn đơn → so giờ quét với giờ in để biết mark cũ.
   var PK = {
     ON_KEY: 'bssg_packed', NAME_KEY: 'bssg_packed_name', LOG_KEY: 'bssg_packed_log', OPEN_KEY: 'bssg_packed_open',
     TITLE: 'PACKED SCAN', LABELS_URL: '/api/v1/lable/getLables.json?type=1', SET_URL: '/api/v1/order/batchAddOrDeleteLabel.json',
@@ -2886,6 +2886,18 @@
   function pkWho(order) { var a = pkLog(); for (var i = a.length - 1; i >= 0; i--) if (a[i].order === order) return a[i].act === 'add' ? a[i] : null; return null; }
   function pkTime(at) { var n = new Date(at); function two(x) { return (x < 10 ? '0' : '') + x; } return two(n.getMonth() + 1) + '-' + two(n.getDate()) + ' ' + two(n.getHours()) + ':' + two(n.getMinutes()); }
   function pkHas(row) { return (row.labelList || []).some(function (l) { return String(l.id) === String(pkMark); }); }
+  // 5.13: tên + giờ quét ghi vào «ghi chú xuất hàng» của đơn (remarkType 2) → máy nào cũng đọc được. Giữ nguyên phần chữ khác (tên list của «Lists»).
+  //   Đọc 1.601 đơn có mark ngày 29/12: chưa đơn nào dùng ghi chú này. Giờ Manila.
+  var PK_NOTE = /(?:^|\|)\s*Packed:\s*([^|]+?)\s+(\d{4}-\d\d-\d\d \d\d:\d\d)\s*(?=\||$)/i;
+  function pkStamp(row) { var m = PK_NOTE.exec(ltNote(row)); return m ? { name: m[1], at: m[2] } : null; }
+  function pkNote(row, name) {      // name = '' thì chỉ bỏ phần Packed
+    var keep = ltNote(row).replace(PK_NOTE, '').replace(/^[\s|]+|[\s|]+$/g, '');
+    return [keep, name ? 'Packed: ' + name.replace(/[|\s]+/g, ' ').trim() + ' ' + mnl(Date.now()) : ''].filter(Boolean).join(' | ');
+  }
+  function pkNoteSet(row, text) {
+    if (ltNote(row) === text) return Promise.resolve();
+    return mpPost(LT.NOTE_URL, [{ orderId: row.id, itemTotalNum: row.itemTotalNum, packageNo: row.packageNo, orderItemList: row.orderItemList, remarkType: 2, content: text, orderNotApproved: false }]).catch(function () {});      // có ghi được không thì đọc lại mới biết
+  }
   function pkFindMark() {
     if (pkMark) return Promise.resolve(pkMark);
     return fetch(PK.LABELS_URL, { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (j) {
@@ -2913,13 +2925,20 @@
       if (Number(d.successNum) !== 1) throw new Error('BigSeller did not save it. Scan again.');      // code 0 không có nghĩa là đã lưu
     });
   }
-  // Đọc lại đúng đơn đó: mark phải có (add) hoặc phải mất (delete)
-  function pkVerify(code, id, want, tries) {
+  // Đọc lại đúng đơn đó: mark phải có (add) hoặc phải mất (delete). Trả về ghi chú đã lưu đúng chưa.
+  function pkVerify(code, id, want, text, tries) {
     return mpSleep(PK.READ_MS).then(function () { return pkLookup(code); }).then(function (rows) {
-      var r = rows.filter(function (x) { return x.id === id; })[0];
-      if (r && pkHas(r) === want) return;
-      if (tries > 0) return pkVerify(code, id, want, tries - 1);
+      var r = rows.filter(function (x) { return x.id === id; })[0], mark = !!r && pkHas(r) === want, note = !!r && ltNote(r) === text;
+      if (mark && note) return true;
+      if (tries > 0) return pkVerify(code, id, want, text, tries - 1);
+      if (mark) return false;
       throw new Error('Not confirmed by BigSeller. Scan again.');
+    });
+  }
+  function pkWrite(job, r, on) {
+    var text = pkNote(r, on ? job.name : '');
+    return (pkHas(r) === on ? Promise.resolve() : pkSet(r.id, on ? 'add' : 'delete')).then(function () { return pkNoteSet(r, text); }).then(function () { return pkVerify(job.code, r.id, on, text, 2); }).then(function (note) {
+      return { st: note ? 'ok' : 'warn', t: (on ? 'PACKED' : 'PACKED mark removed.') + (note ? '' : (on ? '. ' : ' ') + 'The name and time were not saved in BigSeller.'), act: on ? 'add' : 'remove' };
     });
   }
   function pkBad(t) { return { st: 'bad', t: t }; }
@@ -2932,7 +2951,7 @@
       job.order = o;
       if (job.undo) {
         if (!pkHas(r)) return { st: 'warn', t: 'This parcel has no PACKED mark. Nothing to remove.' };
-        return pkSet(r.id, 'delete').then(function () { return pkVerify(job.code, r.id, false, 2); }).then(function () { return { st: 'ok', t: 'PACKED mark removed.', act: 'remove' }; });
+        return pkWrite(job, r, false);
       }
       if (/^(canceled|cancelled|voided)$/.test(st)) return pkBad('CANCELED ORDER. Do not ship. Give the parcel to the admin.');
       if (r.inCancel) return pkBad('The buyer asked to cancel. Do not ship. Give the parcel to the admin.');
@@ -2940,8 +2959,12 @@
       if (st !== 'processing') return st === 'new' ? pkBad('This order is not ready to ship. Give the parcel to the admin.')
         : { st: 'warn', t: 'This order is already "' + (r.viewStatus || r.state) + '" in BigSeller. No mark needed.' };
       if (String(r.printLabelMark) !== '1') return pkBad('This order is NOT marked as printed. Give the parcel to the admin.');
-      if (pkHas(r)) { w = pkWho(o); return { st: 'warn', t: 'Already PACKED' + (w ? ' by ' + w.name + ', ' + pkTime(w.at) : '') + '.' }; }
-      return pkSet(r.id, 'add').then(function () { return pkVerify(job.code, r.id, true, 2); }).then(function () { return { st: 'ok', t: 'PACKED', act: 'add' }; });
+      if (pkHas(r)) {
+        w = pkStamp(r); if (!w) { w = pkWho(o); if (w) w = { name: w.name, at: mnl(w.at) }; }
+        // Đơn đã đi lại vòng mới (in lại sau lần đóng trước): mark cũ không tính, ghi tên và giờ mới
+        if (!(w && lsAt(r.printLabelTimeStr) && w.at < lsAt(r.printLabelTimeStr))) return { st: 'warn', t: 'Already PACKED' + (w ? ' by ' + w.name + ', ' + w.at.slice(5) : '') + '.' };
+      }
+      return pkWrite(job, r, true);
     });
   }
   var PK_COL = { ok: ['#dcfce7', '#15803d'], warn: ['#fef3c7', '#b45309'], bad: ['#fee2e2', '#b91c1c'], run: ['#e0f2fe', '#0369a1'] };
@@ -2993,13 +3016,13 @@
   function pkOpen(open) {
     pkBox.style.display = open ? 'block' : 'none'; try { sessionStorage.setItem(PK.OPEN_KEY, open ? '1' : ''); } catch (e) {}
     if (!open) return;
-    [mpBox, slBox, psBox, ltBox, pdBox].forEach(function (x) { if (x) x.style.display = 'none'; });
+    [mpBox, slBox, psBox, ltBox, pdBox, lsBox].forEach(function (x) { if (x) x.style.display = 'none'; });
     pkCount(); pkQ(pkQ('name').value.trim() ? 'scan' : 'name').focus();
     pkFindMark().catch(function (e) { pkShow('bad', '', e.message); });
   }
   function pkBuild() {
-    if (!pkOn()) { if (pkBox) { pkBox.remove(); pkBtn.remove(); pkBox = pkBtn = null; } return; }
-    if (pkBox) return;
+    if (!pkOn() && !ttOn()) { if (pkBox) { pkBox.remove(); pkBtn.remove(); pkBox = pkBtn = null; } return; }
+    if (pkBox) { pkBtn.style.display = ttOn() ? 'none' : 'block'; return; }
     pkBtn = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483600;background:#15803d;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#10004; Packed scan (test)');
     pkBtn.setAttribute('data-bssg', 'pk-btn');
     pkBox = mpEl('div', 'position:fixed;left:50%;top:5vh;transform:translateX(-50%);z-index:2147483602;width:680px;max-width:94vw;max-height:88vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:4px solid #15803d;border-radius:10px;padding:14px 18px;font:14px/1.45 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35);display:none;');
@@ -3013,6 +3036,7 @@
       '<div data-pk="btns"></div><div data-pk="list" style="margin-top:8px;font:13px/1.5 monospace;overflow-wrap:anywhere"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
     var bMode = mpButton('', false), bCopy = mpButton('Copy list', false);
     bMode.setAttribute('data-pk', 'mode'); bCopy.setAttribute('data-pk', 'copy'); pkQ('btns').appendChild(bMode); pkQ('btns').appendChild(bCopy);
+    if (ttOn()) pkBtn.style.display = 'none';      // có «Test tools» thì vào từ đó
     document.body.appendChild(pkBtn); document.body.appendChild(pkBox);
     pkQ('name').value = psGet(PK.NAME_KEY); pkMode(false);
     pkBtn.addEventListener('click', function () { pkOpen(pkBox.style.display === 'none'); });
@@ -3033,6 +3057,165 @@
     if (was) pkOpen(true);      // trang tự F5 lên bản mới thì mở lại đúng chỗ
   }
 
+  // ===== 5.13: CHỖ CHUNG CHO CÁC TÍNH NĂNG ĐANG THỬ (mặc định ẨN) =====
+  //   Bật trên MỘT máy: mở …/web/order/index.htm#phtest=on. Tắt: #phtest=off. Hiện một nút «Test tools», bấm ra danh sách.
+  //   Tính năng mới tự ghi tên: ttAdd('Tên nút', hàm mở). Không hiện nút riêng, không chạy gì khi chưa bấm.
+  var TT = { ON_KEY: 'bssg_test' }, ttItems = [], ttBtn = null, ttBox = null;
+  function ttOn() { return psGet(TT.ON_KEY) === 'on'; }
+  function ttAdd(label, open) { ttItems.push([label, open]); }
+  function ttBuild() {
+    var m = /#phtest=(on|off)$/.exec(location.hash);
+    if (m) { if (m[1] === 'on') psPut(TT.ON_KEY, 'on'); else try { localStorage.removeItem(TT.ON_KEY); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
+    if (!ttOn()) { if (ttBox) { ttBox.remove(); ttBtn.remove(); ttBox = ttBtn = null; } if (lsBox) lsBox.style.display = 'none'; return; }
+    if (ttBox) return;
+    ttBtn = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483600;background:#374151;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', 'Test tools');
+    ttBtn.setAttribute('data-bssg', 'tt-btn');
+    ttBox = mpEl('div', 'position:fixed;left:14px;bottom:96px;z-index:2147483600;background:#fff;color:#111;border:2px solid #374151;border-radius:8px;padding:10px 12px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;', '<b>Test tools</b><div style="color:#b91c1c;font-size:12px">Not for daily work yet.</div>');
+    ttBox.setAttribute('data-bssg', 'tt-box');
+    ttItems.forEach(function (x) { var b = mpButton(x[0], false); b.style.display = 'block'; b.addEventListener('click', function () { ttBox.style.display = 'none'; x[1](); }); ttBox.appendChild(b); });
+    ttBtn.addEventListener('click', function () { ttBox.style.display = ttBox.style.display === 'none' ? 'block' : 'none'; });
+    document.body.appendChild(ttBtn); document.body.appendChild(ttBox);
+  }
+
+  // ===== 5.13: LATE LIST: đơn đã in từ hôm qua về trước mà vẫn ở Shipping, tách theo mark PACKED SCAN =====
+  //   Chủ dự án duyệt hướng 29/12, làm ẩn. Cuối ngày kho quét kiện đã đóng còn nằm lại; sáng hôm sau máy tách:
+  //     late = chưa đóng, làm lại vòng mới · oos = chưa đóng, còn mã hết hàng (Skip it chỉ vào khi hàng đã về) · wait = đã đóng hôm qua, chờ hãng
+  //     find = đã đóng quá 1 ngày mà hãng chưa lấy · noscan = chưa ai xác nhận hãng này đã quét hết kiện đã đóng (quét vài kiện rồi bỏ dở thì phần còn lại KHÔNG phải late) · ask = để admin xem
+  //   Tuổi đơn = giờ đánh dấu in (timeType 3), KHÔNG dùng Pack time: đơn void rồi hoàn vẫn giữ Pack time cũ (soi 29/12).
+  //   Đưa về vòng mới = bỏ dấu đã in (chủ dự án chọn 29/12). LS.REAL = false: chỉ chạy với đơn tự tạo cho tới khi chủ dự án cho dùng đơn thật.
+  var LS = { REAL: false, OOS_KEY: 'bssg_late_oos', DAYS: 90, PAUSE_MS: 1000, MAX_PAGES: 100, READ_MS: 1500 };
+  window.__bssgLS = LS;
+  var lsBox = null, lsBusy = false, lsRows = null, lsOut = null, lsDay = '', lsOkCar = {}, lsArm = 0;
+  var LS_NAME = { late: ['LATE: not packed, make them again', '#b91c1c'], oos: ['Not packed, product still out of stock', '#b45309'], noscan: ['Packed or not is unknown. Tick a courier when ALL its packed parcels were scanned:', '#7c3aed'],
+    wait: ['Packed, waiting for the courier', '#15803d'], find: ['Packed more than 1 day ago: find the parcel, ask the courier', '#0369a1'], ask: ['Ask the admin', '#374151'] };
+  function mnl(ms) { return new Date(ms + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' '); }      // giờ Manila, máy đặt múi giờ nào cũng vậy
+  function lsAt(s) {      // giờ của BigSeller (tuỳ tài khoản) → «2026-12-28 09:31», so được như chữ. Không đọc được thì trả ''
+    var m = /^(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}) (\d\d:\d\d)/.exec(s || ''), i = m ? 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(m[2]) / 3 + 1 : 0;
+    if (m && i >= 1) return m[3] + '-' + ('0' + i).slice(-2) + '-' + ('0' + m[1]).slice(-2) + ' ' + m[4];
+    m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d)/.exec(s || ''); return m ? m[1] + ' ' + m[2] : '';
+  }
+  function lsCar(r) { return String(r.shippingCarrierName || 'No courier').trim(); }
+  function lsCodes(r) {      // mọi mã của đơn: mã combo lẫn mã từng món
+    var m = {}; ltSkus(r).forEach(function (x) { m[x] = 1; });
+    (r.orderItemList || []).forEach(function (x) { [x.inventorySku, x.varSku].forEach(function (y) { if (y) m[String(y).trim().toUpperCase()] = 1; }); });
+    return Object.keys(m);
+  }
+  function lsSplit(rows, oos, okCar, today) {
+    var yest = mnl(Date.parse(today + 'T00:00:00+08:00') - 86400000).slice(0, 10), out = { late: [], oos: [], noscan: [], wait: [], find: [], ask: [] };
+    rows.forEach(function (r) {
+      var p = pkStamp(r), at = lsAt(r.printLabelTimeStr), c = lsCar(r);
+      function put(k, why) { out[k].push([r, why || '']); }
+      if (at && at.slice(0, 10) >= today) return;      // in lại hôm nay = đã ở vòng mới
+      if (r.inCancel) return put('ask', 'The buyer asked to cancel');
+      if (!r.trackingNo) return put('ask', 'No tracking number');
+      if (!at) return put('ask', 'No print time');
+      if (pkHas(r)) {
+        if (!p) return put('find', 'PACKED, no scan time');
+        if (p.at < at) return put('ask', 'PACKED ' + p.at + ', printed again ' + at);      // mark của vòng trước, hoặc in lại tem sau khi đóng
+        return put(p.at.slice(0, 10) >= yest ? 'wait' : 'find', p.name + ' ' + p.at);
+      }
+      if (!okCar[c]) return put('noscan');
+      var miss = lsCodes(r).filter(function (x) { return oos[x]; });
+      if (miss.length) return put('oos', miss.join(' '));
+      put('late');
+    });
+    return out;
+  }
+  function lsRead(today, onProg) {
+    var by = {}, page, pass = 0, need;
+    function call() {
+      return mpPostRetry(MP.LIST_URL, { status: 'processing', searchType: 'orderNo', searchContent: '', inquireType: 2, timeType: 3, days: '', beginDate: mnl(Date.now() - LS.DAYS * 86400000).slice(0, 10), endDate: mnl(Date.parse(today + 'T00:00:00+08:00') - 86400000).slice(0, 10),
+        historyOrder: 0, packState: '3', hasLable: '', printLabelMark: 1, desc: 0, orderBy: 'orderCreateTime', waveSearchType: 2, allOrder: false, warehouseIdList: [PK.WAREHOUSE], pageNo: page, pageSize: MP.PAGE_SIZE }).then(function (j) {
+        var pg = j && j.data && j.data.page; if (!pg || !pg.rows) throw new Error('BigSeller did not send the order list.');
+        pg.rows.forEach(function (r) { if (Number(r.warehouseId) === PK.WAREHOUSE && slState(r) === 'processing' && String(r.printLabelMark) === '1') by[r.id] = r; });
+        need = Number(pg.totalSize || 0); onProg(Math.min(need, page * MP.PAGE_SIZE), need, pass);
+        if (need > LS.MAX_PAGES * MP.PAGE_SIZE) throw new Error('Too many orders (' + need + ').');
+        if (pg.rows.length && page * MP.PAGE_SIZE < need) { page++; return mpSleep(LS.PAUSE_MS).then(call); }
+      });
+    }
+    // Hãng lấy hàng trong lúc đang đọc thì danh sách trôi lên, vài đơn bị nhảy qua → thiếu thì đọc lại một lượt rồi gộp.
+    function go() { page = 1; return call().then(function () { var a = Object.keys(by); if (a.length >= need) return a.map(function (k) { return by[k]; }); if (++pass > 2) throw new Error('Read only ' + a.length + ' of ' + need + ' orders. Read again.'); return go(); }); }
+    return go();
+  }
+  function lsQ(k) { return lsBox.querySelector('[data-ls="' + k + '"]'); }
+  function lsMsg(t, c) { lsQ('msg').textContent = t; lsQ('msg').style.color = c || '#111'; }
+  function lsOos() { var m = {}; lsQ('oos').value.split(/[\s,;]+/).forEach(function (x) { if (x) m[x.toUpperCase()] = 1; }); return m; }
+  function lsLock(v) { lsBusy = mpBusy = v; ['read', 'back'].forEach(function (k) { var b = lsQ(k); if (b) { b.disabled = v; b.style.opacity = v ? .5 : 1; } }); mpRefresh(); }
+  function lsTsv(a) {
+    return ['order_no\ttracking_no\tcourier\tproducts\tprinted\tnote'].concat(a.map(function (x) { var r = x[0]; return [r.platformOrderId, r.trackingNo || '', lsCar(r), ltSkus(r).join(' '), lsAt(r.printLabelTimeStr), x[1]].join('\t'); })).join('\n');
+  }
+  function lsDraw() {
+    var box = lsQ('out'); box.innerHTML = ''; lsArm = 0; if (!lsRows) return;
+    lsOut = lsSplit(lsRows, lsOos(), lsOkCar, lsDay);
+    var cars = {}; ['noscan', 'late', 'oos', 'wait'].forEach(function (g) { lsOut[g].forEach(function (x) { var c = lsCar(x[0]); (cars[c] || (cars[c] = [0, 0]))[g === 'wait' ? 1 : 0]++; }); });
+    Object.keys(LS_NAME).forEach(function (g) {
+      var a = lsOut[g], d = mpEl('div', 'border-top:1px solid #e5e7eb;padding:8px 0');
+      d.setAttribute('data-ls', 'g-' + g);
+      d.innerHTML = '<span style="font-size:22px;font-weight:800;color:' + LS_NAME[g][1] + '">' + a.length + '</span> <b>' + LS_NAME[g][0] + '</b><div></div>';
+      if (a.length) { var b = mpButton('Copy list', false); b.setAttribute('data-ls', 'copy-' + g); b.addEventListener('click', function () { navigator.clipboard.writeText(lsTsv(a)).then(function () { lsMsg('Copied ' + a.length + ' orders. Paste into a sheet.', '#15803d'); }, function () { lsMsg('Copy failed. Click the page and try again.', '#b91c1c'); }); }); d.appendChild(b); }
+      if (g === 'late' && a.length) { var s = mpButton('Send back to a new round', true); s.setAttribute('data-ls', 'back'); s.addEventListener('click', lsBack); d.appendChild(s); }
+      if (g === 'noscan') Object.keys(cars).sort().forEach(function (c) {
+        var l = mpEl('label', 'display:block;margin-top:4px'), i = mpEl('input'); i.type = 'checkbox'; i.checked = !!lsOkCar[c]; i.setAttribute('data-car', c);
+        i.addEventListener('change', function () { if (i.checked) lsOkCar[c] = 1; else delete lsOkCar[c]; lsDraw(); });
+        l.appendChild(i); l.appendChild(document.createTextNode(' ' + c + ': ' + cars[c][1] + ' scanned as packed, ' + cars[c][0] + ' without a scan')); d.appendChild(l);
+      });
+      box.appendChild(d);
+    });
+  }
+  function lsStart() {
+    if (lsBusy) return; if (mpBusy || slBusy || ltBusy || pdBusy) { lsMsg('Another job is still running. Please wait.', '#b45309'); return; }
+    var day = mnl(Date.now()).slice(0, 10); lsRows = null; lsOkCar = {}; lsDraw(); lsLock(true); lsMsg('Reading orders…');
+    pkFindMark().then(function () { return lsRead(day, function (n, all, pass) { lsMsg('Reading orders… ' + n + ' of ' + all + (pass ? ' (check ' + pass + ')' : '')); }); }).then(function (rows) {
+      lsRows = rows; lsDay = day; lsLock(false); lsDraw(); lsMsg(rows.length + ' orders printed before ' + day + ' are still in Shipping. Read at ' + mnl(Date.now()).slice(11) + ' (Manila).', '#15803d');
+    }).catch(function (e) { lsLock(false); lsMsg('Nothing was changed. ' + (e && e.message || e), '#b91c1c'); });
+  }
+  // Tra lại theo MÃ ĐƠN (đơn Instant đổi mã vận đơn sau khi upload)
+  function lsLook(list) {
+    var out = {}, i = 0;
+    function next() {
+      if (i >= list.length) return Promise.resolve(out);
+      var b = mpListBody(list.slice(i, i + 200).map(function (r) { return r.platformOrderId; }), 1, 'all'); b.searchType = 'orderNo'; i += 200;
+      return mpPostRetry(MP.LIST_URL, b).then(function (j) { ((((j && j.data) || {}).page || {}).rows || []).forEach(function (r) { out[r.id] = r; }); return mpSleep(LS.PAUSE_MS).then(next); });
+    }
+    return next();
+  }
+  function lsBack() {
+    if (lsBusy || !lsOut) return; if (mpBusy) { lsMsg('Another job is still running. Please wait.', '#b45309'); return; }
+    if (mnl(Date.now()).slice(0, 10) !== lsDay) { lsMsg('This list is from another day. Read again.', '#b91c1c'); return; }
+    var all = lsOut.late.map(function (x) { return x[0]; }), use = LS.REAL ? all : all.filter(function (r) { return r.platform === 'manual'; }), skip = [];
+    if (!use.length) { lsMsg('Locked: this step works only with test orders for now. Nothing was changed.', '#b45309'); return; }
+    if (Date.now() - lsArm > 8000) { lsArm = Date.now(); lsQ('back').textContent = 'Click again: ' + use.length + ' orders become Not printed'; return; }
+    lsArm = 0; lsLock(true); lsMsg('Checking ' + use.length + ' orders again…'); mpStop = false;
+    lsLook(use).then(function (now) {
+      var go = use.filter(function (r) {
+        var x = now[r.id], why = !x ? 'not found' : slState(x) !== 'processing' ? 'now ' + (x.viewStatus || x.state) : x.inCancel ? 'cancel requested' : String(x.printLabelMark) !== '1' ? 'already Not printed' : pkHas(x) ? 'PACKED just now' : x.printLabelTimeStr !== r.printLabelTimeStr ? 'printed again' : '';
+        if (why) skip.push(r.platformOrderId + ' ' + why); return !why;
+      });
+      if (!go.length) return [];
+      return mpCallIds(MP.UNDO_URL, go.map(function (r) { return r.id; }), function (d, n) { lsMsg('Sending back… ' + d + ' of ' + n); }).then(function () { return mpSleep(LS.READ_MS); }).then(function () { return lsLook(go); }).then(function (z) {
+        return go.filter(function (r) { if (z[r.id] && String(z[r.id].printLabelMark) === '0') return true; skip.push(r.platformOrderId + ' NOT CONFIRMED'); return false; });
+      });
+    }).then(function (ok) {
+      var gone = {}; ok.forEach(function (r) { gone[r.id] = 1; }); lsRows = lsRows.filter(function (r) { return !gone[r.id]; });
+      lsLock(false); lsDraw(); lsMsg('Done. ' + ok.length + ' orders are Not printed again.' + (ok.length ? ' Remove their old rows from the Pickup file before the next upload.' : '') + (skip.length ? '\nNot changed: ' + skip.length + '\n' + skip.join('\n') : ''), skip.length ? '#b45309' : '#15803d');
+    }).catch(function (e) { lsRows = null; lsLock(false); lsDraw(); lsMsg('Stopped. ' + (e && e.message || e) + '\nSome orders may be changed. Read again.', '#b91c1c'); });
+  }
+  function lsOpen() {
+    if (!lsBox) {
+      lsBox = mpEl('div', 'position:fixed;left:50%;top:5vh;transform:translateX(-50%);z-index:2147483602;width:680px;max-width:94vw;max-height:88vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:4px solid #b91c1c;border-radius:10px;padding:14px 18px;font:14px/1.45 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35)');
+      lsBox.setAttribute('data-bssg', 'ls-box');
+      lsBox.innerHTML = '<div style="font-weight:800;font-size:22px">Late list <span style="float:right;cursor:pointer;font-size:24px" data-ls="close">&times;</span></div><div>Orders printed yesterday or earlier that are still in Shipping. Reading takes about 2 minutes. It changes nothing.</div>' +
+        '<label style="display:block;margin-top:8px;font-weight:700">Product codes still out of stock (one per line)<textarea data-ls="oos" style="width:100%;height:60px;box-sizing:border-box;font:13px monospace"></textarea></label><div data-ls="btns"></div>' +
+        '<div data-ls="msg" style="margin:8px 0;font-weight:700;white-space:pre-wrap;overflow-wrap:anywhere"></div><div data-ls="out"></div><div style="color:#888;font-size:11px">v' + VERSION + ' · test</div>';
+      var b = mpButton('Read orders', true); b.setAttribute('data-ls', 'read'); b.addEventListener('click', lsStart); lsQ('btns').appendChild(b);
+      lsQ('oos').value = psGet(LS.OOS_KEY); lsQ('oos').addEventListener('input', function () { psPut(LS.OOS_KEY, this.value); if (!lsBusy) lsDraw(); });
+      lsQ('close').addEventListener('click', function () { lsBox.style.display = 'none'; });
+      window.addEventListener('beforeunload', function (ev) { if (lsBusy) { ev.preventDefault(); ev.returnValue = ''; } });
+      document.body.appendChild(lsBox);
+    }
+    [mpBox, slBox, psBox, ltBox, pdBox, pkBox].forEach(function (x) { if (x) x.style.display = 'none'; }); lsBox.style.display = 'block';
+  }
+
   function mpInit() {
     if (!/\/web\/order\//.test(location.pathname)) return;
     if (!document.body) { setTimeout(mpInit, 300); return; }
@@ -3044,7 +3227,10 @@
     try { psBuild(); upLink(psBox); } catch (e) { console.error('[Sort Guard] Print sticker', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
     try { pdBuild(); upLink(pdBox); } catch (e) { console.error('[Sort Guard] Pickup download', e); }
-    try { pkFlag(); pkBuild(); window.addEventListener('hashchange', function () { pkFlag(); pkBuild(); }); } catch (e) { console.error('[Sort Guard] Packed scan', e); }
+    try {
+      ttAdd('Packed scan', function () { pkOpen(true); }); ttAdd('Late list', lsOpen);
+      var hidden = function () { pkFlag(); ttBuild(); pkBuild(); }; hidden(); window.addEventListener('hashchange', hidden);
+    } catch (e) { console.error('[Sort Guard] Test tools', e); }
   }
 
   setInterval(tick, 400);
