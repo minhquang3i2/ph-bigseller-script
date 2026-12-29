@@ -29,38 +29,38 @@ let served = CORE, up = true, apiHits = 0;
   check('Update lúc mất mạng → báo lỗi, vẫn chạy', /Update failed/.test(await say(p)), await say(p));
   up = true; await p.click('[data-bssg="mp-box"] [data-bssg="update"]'); await p.waitForTimeout(400);
   check('đang bản mới nhất', /latest/.test(await say(p)), await say(p));
-  served = as('9.10'); await p.click('[data-bssg="mp-box"] [data-bssg="update"]'); await p.waitForTimeout(2500);
-  check('Update now → tự tải lại, lên 9.10 (lớn hơn 3.3)', (await st(p)) === ver + ',9.10,1', await st(p));
+  served = as('5.100'); await p.click('[data-bssg="mp-box"] [data-bssg="update"]'); await p.waitForTimeout(2500);
+  check('Update now → tự tải lại, lên 5.100 (lớn hơn 3.3)', (await st(p)) === ver + ',5.100,1', await st(p));
   check('nút Update hỏi thẳng API', apiHits >= 2, apiHits);
   up = false; await p.reload(); await p.waitForTimeout(600);
-  check('mất mạng sau đó: vẫn chạy 9.10 đã lưu', (await st(p)) === ver + ',9.10,1', await st(p)); up = true;
+  check('mất mạng sau đó: vẫn chạy 5.100 đã lưu', (await st(p)) === ver + ',5.100,1', await st(p)); up = true;
   served = '<html>login</html>'; const bad1 = await p.evaluate(() => window.__phmpUpdate().catch(e => e.message));
   check('link trả trang lạ → từ chối', /did not return the script/.test(bad1), bad1);
-  served = as('9.11').slice(0, 30000); const bad2 = await p.evaluate(() => window.__phmpUpdate().then(x => x.status, e => 'ERR ' + e.message));
+  served = as('5.111').slice(0, 30000); const bad2 = await p.evaluate(() => window.__phmpUpdate().then(x => x.status, e => 'ERR ' + e.message));
   check('file tải dở → từ chối', /^ERR/.test(bad2), bad2);
-  served = as('9.12').replace("'use strict';", "'use strict'; throw new Error('boom');");
+  served = as('5.112').replace("'use strict';", "'use strict'; throw new Error('boom');");
   await p.evaluate(() => window.__phmpUpdate()); await p.reload(); await p.waitForTimeout(600);
   check('bản mới chạy lỗi → quay về bản kèm sẵn', (await st(p)) === `${ver},${ver},1`, await st(p));
   const again = await p.evaluate(() => window.__phmpUpdate().then(x => x.status));
   check('không tải lại đúng bản lỗi', again === 'latest', again);
-  served = as('9.13'); await p.evaluate(() => window.__phmpUpdate()); await p.reload(); await p.waitForTimeout(600);
-  check('có bản sửa thì nhận tiếp', (await st(p)) === ver + ',9.13,1', await st(p));
+  served = as('5.113'); await p.evaluate(() => window.__phmpUpdate()); await p.reload(); await p.waitForTimeout(600);
+  check('có bản sửa thì nhận tiếp', (await st(p)) === ver + ',5.113,1', await st(p));
 
-  served = as('9.14'); p = await open(); await p.waitForTimeout(3200);
-  check('tự hỏi bản mới, chưa nghỉ tay thì chưa F5', (await p.evaluate(() => window.__phmpStarted)) === ver && (await p.evaluate(() => JSON.parse(localStorage.phmp_core_v1).v)) === '9.14' && !(await p.evaluate(() => window.__phmpIdle())));
+  served = as('5.114'); p = await open(); await p.waitForTimeout(3200);
+  check('tự hỏi bản mới, chưa nghỉ tay thì chưa F5', (await p.evaluate(() => window.__phmpStarted)) === ver && (await p.evaluate(() => JSON.parse(localStorage.phmp_core_v1).v)) === '5.114' && !(await p.evaluate(() => window.__phmpIdle())));
   // nghỉ tay đủ 3 phút: tự lên bản mới; đang tích đơn thì chưa
   served = CORE; p = await b.newContext().then(async c => { await c.route('**/*', r => /github/.test(r.request().url()) ? r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/plain; charset=utf-8', body: served }) : r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>Orders</body></html>' })); const x = await c.newPage(); x.errs = []; await x.clock.install(); await x.addInitScript({ content: 'addEventListener("DOMContentLoaded",function(){' + BR + '\n})' }); await x.goto('https://www.bigseller.com/web/order/index.htm'); return x; });
   const vv = () => p.evaluate(() => window.__phmpStarted), adv = async s => { for (let i = 0; i < s / 15; i++) { await p.clock.runFor(15000).catch(() => {}); await p.waitForLoadState().catch(() => {}); } await new Promise(r => { const e = Date.now() + 150; (function k() { Date.now() > e ? r() : setImmediate(k); })(); }); };
   await p.evaluate(() => { const c = document.createElement('i'); c.className = 'ant-checkbox-checked'; document.body.appendChild(c); });
-  served = as('9.20'); await adv(330); check('5 phút: đã tải, đang tích đơn nên chưa F5', (await vv()) === ver && /"9\.20"/.test(await p.evaluate(() => localStorage.phmp_core_v1 || '')), await vv());
-  await p.evaluate(() => document.querySelector('.ant-checkbox-checked').remove()); await adv(45); check('rảnh → tự lên bản mới, không ai bấm', (await vv()) === '9.20', await vv());
+  served = as('5.20'); await adv(330); check('5 phút: đã tải, đang tích đơn nên chưa F5', (await vv()) === ver && /"5\.20"/.test(await p.evaluate(() => localStorage.phmp_core_v1 || '')), await vv());
+  await p.evaluate(() => document.querySelector('.ant-checkbox-checked').remove()); await adv(45); check('rảnh → tự lên bản mới, không ai bấm', (await vv()) === '5.20', await vv());
   // trang chặn eval: vẫn chạy bản kèm sẵn
   { const c = await b.newContext(); await c.route('**/*', r => r.fulfill({ contentType: 'text/html', headers: { 'content-security-policy': "script-src 'unsafe-inline'" }, body: '<html><body>x<script>' + BR.replace(/<\/script/gi, '<\\/script') + '</script></body></html>' })); const x = await c.newPage(); await x.goto('https://www.bigseller.com/web/order/index.htm'); await x.waitForTimeout(400); check('trang chặn eval: vẫn chạy', (await st(x)) === `${ver},${ver},1`, await st(x)); }
   // localStorage đầy
   served = CORE; p = await open();
   await p.evaluate(() => { let s = 'x'.repeat(1 << 20), i = 0; while (s.length > 1) { try { localStorage.setItem('f' + i++, s); } catch (e) { s = s.slice(s.length >> 1); } } });
-  served = as('9.15'); await p.evaluate(() => window.__phmpUpdate()); await p.reload(); await p.waitForTimeout(600);
-  check('localStorage đầy vẫn cập nhật được', (await st(p)) === ver + ',9.15,1', await st(p));
+  served = as('5.115'); await p.evaluate(() => window.__phmpUpdate()); await p.reload(); await p.waitForTimeout(600);
+  check('localStorage đầy vẫn cập nhật được', (await st(p)) === ver + ',5.115,1', await st(p));
   check('không lỗi JS', p.errs.length === 0, p.errs.join());
   await b.close(); console.log(fail ? 'Loader: FAIL ' + fail : 'Loader: PASS ALL'); process.exit(fail ? 1 : 0);
 })();
