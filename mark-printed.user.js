@@ -3082,8 +3082,8 @@
   //     late = chưa đóng, làm lại vòng mới · oos = chưa đóng, còn mã hết hàng (Skip it chỉ vào khi hàng đã về) · wait = đã đóng hôm qua, chờ hãng
   //     find = đã đóng quá 1 ngày mà hãng chưa lấy · noscan = chưa ai xác nhận hãng này đã quét hết kiện đã đóng (quét vài kiện rồi bỏ dở thì phần còn lại KHÔNG phải late) · ask = để admin xem
   //   Tuổi đơn = giờ đánh dấu in (timeType 3), KHÔNG dùng Pack time: đơn void rồi hoàn vẫn giữ Pack time cũ (soi 29/12).
-  //   Đưa về vòng mới = bỏ dấu đã in (chủ dự án chọn 29/12). LS.REAL = false: chỉ chạy với đơn tự tạo cho tới khi chủ dự án cho dùng đơn thật.
-  var LS = { REAL: false, OOS_KEY: 'bssg_late_oos', DAYS: 90, PAUSE_MS: 1000, MAX_PAGES: 100, READ_MS: 1500 };
+  //   Đưa về vòng mới = bỏ dấu đã in (chủ dự án chọn 29/12). LS.REAL = false: chỉ chạy với đơn tự tạo có mã vận TESTPACK… (đội cũng có đơn manual thật, như đơn KOC) cho tới khi chủ dự án cho dùng đơn thật.
+  var LS = { REAL: false, TEST_RE: /^TESTPACK/i, OOS_KEY: 'bssg_late_oos', DAYS: 90, PAUSE_MS: 1000, MAX_PAGES: 100, READ_MS: 1500 };
   window.__bssgLS = LS;
   var lsBox = null, lsBusy = false, lsRows = null, lsOut = null, lsDay = '', lsOkCar = {}, lsArm = 0;
   var LS_NAME = { late: ['LATE: not packed, make them again', '#b91c1c'], oos: ['Not packed, product still out of stock', '#b45309'], noscan: ['Packed or not is unknown. Tick a courier when ALL its packed parcels were scanned:', '#7c3aed'],
@@ -3182,7 +3182,7 @@
   function lsBack() {
     if (lsBusy || !lsOut) return; if (mpBusy) { lsMsg('Another job is still running. Please wait.', '#b45309'); return; }
     if (mnl(Date.now()).slice(0, 10) !== lsDay) { lsMsg('This list is from another day. Read again.', '#b91c1c'); return; }
-    var all = lsOut.late.map(function (x) { return x[0]; }), use = LS.REAL ? all : all.filter(function (r) { return r.platform === 'manual'; }), skip = [];
+    var all = lsOut.late.map(function (x) { return x[0]; }), use = LS.REAL ? all : all.filter(function (r) { return r.platform === 'manual' && LS.TEST_RE.test(r.trackingNo); }), skip = [];
     if (!use.length) { lsMsg('Locked: this step works only with test orders for now. Nothing was changed.', '#b45309'); return; }
     if (Date.now() - lsArm > 8000) { lsArm = Date.now(); lsQ('back').textContent = 'Click again: ' + use.length + ' orders become Not printed'; return; }
     lsArm = 0; lsLock(true); lsMsg('Checking ' + use.length + ' orders again…'); mpStop = false;

@@ -71,7 +71,7 @@ Lists the Bulacan orders printed yesterday or earlier that are still in Shipping
 - **Product still out of stock**: contains a code typed in the box.
 - **Packed or not is unknown**: tick a courier only when all its packed parcels were scanned. Orders of a courier without a tick never go to LATE.
 - **Packed, waiting for the courier** and **Packed more than 1 day ago**: do not make them again.
-- **Send back to a new round** clears the printed mark. Locked: it works only with manual test orders (`LS.REAL`).
+- **Send back to a new round** clears the printed mark. Locked: it works only with our own test orders, manual with a tracking number starting with TESTPACK (`LS.REAL`).
 
 ## Packed scan (test, off)
 

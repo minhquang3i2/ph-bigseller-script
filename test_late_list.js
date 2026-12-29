@@ -11,9 +11,9 @@ const T = {
   wait: mk({ labelList: M, orderRemarksList: note(1, '19:00') }), late: mk({}), late2: mk({ printLabelTimeStr: bs(5, '09:00'), orderItemList: it('BB-2', 'thankyoucard') }),
   oos: mk({ orderItemList: it('AA-1', 'zz-9') }), oosCombo: mk({ orderItemList: [{ inventorySku: 'CB', varSku: 'CB', group: 1, varSkuGroupVoList: [{ varSku: 'ZZ-9', num: 2 }] }] }),
   find: mk({ printLabelTimeStr: bs(4, '09:00'), labelList: M, orderRemarksList: note(3, '19:00') }), noTime: mk({ labelList: M }), stale: mk({ labelList: M, orderRemarksList: note(2, '08:00') }),
-  other: mk({ labelList: [{ id: 1606, title: 'BULK ORDER 2' }] }), noscan: mk({ shippingCarrierName: 'STO' }), noscan2: mk({ shippingCarrierName: 'STO', labelList: M, orderRemarksList: note(3, '19:00'), printLabelTimeStr: bs(4, '09:00') }),
+  koc: mk({ platform: 'manual' }), other: mk({ labelList: [{ id: 1606, title: 'BULK ORDER 2' }] }), noscan: mk({ shippingCarrierName: 'STO' }), noscan2: mk({ shippingCarrierName: 'STO', labelList: M, orderRemarksList: note(3, '19:00'), printLabelTimeStr: bs(4, '09:00') }),
   cancel: mk({ inCancel: 1 }), noTrack: mk({ trackingNo: '' }), today: mk({ printLabelTimeStr: bs(0, '00:01') }),
-  m1: mk({ platform: 'manual' }), m2: mk({ platform: 'manual' }), m3: mk({ platform: 'manual' }), m4: mk({ platform: 'manual' })
+  m1: mk({ platform: 'manual', trackingNo: 'TESTPACK1' }), m2: mk({ platform: 'manual', trackingNo: 'TESTPACK2' }), m3: mk({ platform: 'manual', trackingNo: 'TESTPACK3' }), m4: mk({ platform: 'manual', trackingNo: 'TESTPACK4' })
 };
 const base = id, db = Object.values(T); for (let i = 0; i < 620; i++) db.push(mk({ shippingCarrierName: 'J&T' }));
 let drop = false, lie = false; const writes = [];
@@ -48,24 +48,24 @@ let drop = false, lie = false; const writes = [];
   check('đọc đủ dù danh sách trôi', m.startsWith(db.length + ' orders'), m); drop = false;
   const copy = async g => { await ctx.grantPermissions(['clipboard-read', 'clipboard-write']); await p.click($('copy-' + g)); await p.waitForTimeout(60); return (await p.evaluate(() => navigator.clipboard.readText())).split('\n').slice(1).map(l => l.split('\t')[0]).sort().join(); };
   check('chưa xác nhận hãng nào: late trống', !(await p.$($('copy-late'))));
-  check('hiện số kiện đã quét theo hãng', /SPX: 1 scanned as packed, 9 without a scan/.test(await p.innerText($('g-noscan'))), (await p.innerText($('g-noscan'))).replace(/\n/g, ' / '));
+  check('hiện số kiện đã quét theo hãng', /SPX: 1 scanned as packed, 10 without a scan/.test(await p.innerText($('g-noscan'))), (await p.innerText($('g-noscan'))).replace(/\n/g, ' / '));
   await p.check('[data-car="SPX"]');
   const want = (...k) => k.map(x => T[x].platformOrderId).sort().join();
-  check('late', (await copy('late')) === want('late', 'late2', 'other', 'm1', 'm2', 'm3', 'm4')); check('hết hàng, cả trong combo', (await copy('oos')) === want('oos', 'oosCombo'));
+  check('late', (await copy('late')) === want('late', 'late2', 'other', 'koc', 'm1', 'm2', 'm3', 'm4')); check('hết hàng, cả trong combo', (await copy('oos')) === want('oos', 'oosCombo'));
   check('chờ hãng', (await copy('wait')) === want('wait')); check('đi tìm kiện', (await copy('find')) === want('find', 'noTime', 'noscan2'));
   check('để admin xem: xin huỷ, không mã vận, mark cũ', (await copy('ask')) === want('cancel', 'noTrack', 'stale'));
   const g = k => p.$eval('[data-ls="g-' + k + '"] span', e => Number(e.textContent));
   check('hãng chưa xác nhận: không đưa vào late', (await g('noscan')) === 621);
   check('mỗi đơn đúng một nhóm, đơn in lại hôm nay không có', (await Promise.all(['late', 'oos', 'noscan', 'wait', 'find', 'ask'].map(g))).reduce((a, x) => a + x, 0) === db.length - 1);
-  await p.check('[data-car="STO"]'); check('xác nhận STO đã quét → vào late, J&T vẫn chờ', (await g('late')) === 8 && (await g('noscan')) === 620);
-  await p.fill($('oos'), ''); check('hàng đã về → vào late ngay', (await g('late')) === 10 && (await g('oos')) === 0);
+  await p.check('[data-car="STO"]'); check('xác nhận STO đã quét → vào late, J&T vẫn chờ', (await g('late')) === 9 && (await g('noscan')) === 620);
+  await p.fill($('oos'), ''); check('hàng đã về → vào late ngay', (await g('late')) === 11 && (await g('oos')) === 0);
   check('đọc và tách: không ghi gì', !writes.length, JSON.stringify(writes));
   // giữa lúc xem và lúc bấm: m2 vừa được quét đóng, m3 bị huỷ
   T.m2.labelList = M; T.m3.state = 'canceled'; T.m3.viewStatus = 'Canceled';
   await p.click($('back')); check('bấm một lần chưa làm gì', !writes.length && /Click again: 4 orders/.test(await p.innerText($('back'))), await p.innerText($('back')));
   await p.click($('back')); await p.waitForFunction(() => /^Done/.test(document.querySelector('[data-ls="msg"]').textContent)); m = await p.innerText($('msg'));
-  check('chỉ đơn tự tạo, đơn vừa đổi thì bỏ qua', writes.join() === 'cancelLabelPrint.json:' + [T.m1.id, T.m4.id].join() && /PACKED just now/.test(m) && /Canceled/.test(m), writes.join() + ' | ' + m.replace(/\n/g, ' / '));
-  check('đơn xong thì ra khỏi danh sách', (await g('late')) === 8);
+  check('chỉ đơn tự tạo, đơn vừa đổi thì bỏ qua', writes.join() === 'cancelLabelPrint.json:' + [T.m1.id, T.m4.id].join() && T.koc.printLabelMark === 1 && /PACKED just now/.test(m) && /Canceled/.test(m), writes.join() + ' | ' + m.replace(/\n/g, ' / '));
+  check('đơn xong thì ra khỏi danh sách', (await g('late')) === 9);
   T.m1.printLabelMark = T.m4.printLabelMark = 1; T.m2.labelList = []; T.m3.state = 'processing'; lie = true; await read(); await p.check('[data-car="SPX"]'); await p.click($('back')); await p.click($('back')); await p.waitForFunction(() => /^Done/.test(document.querySelector('[data-ls="msg"]').textContent));
   check('BigSeller báo xong mà chưa đổi: báo NOT CONFIRMED', /Done\. 0 orders/.test(await p.innerText($('msg'))) && /NOT CONFIRMED/.test(await p.innerText($('msg')))); lie = false;
   ['m1', 'm2', 'm3', 'm4'].forEach(k => { T[k].platform = 'shopee'; }); await read(); await p.check('[data-car="SPX"]'); const n = writes.length; await p.click($('back')); await p.click($('back'));
