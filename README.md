@@ -36,11 +36,11 @@ Works only on a computer that opened the Orders page once with `#phstickers=on` 
 
 The table is right only for stickers printed this way. Stickers printed from the Orders page come out in BigSeller's own order.
 
-## Pickup download
+## Pickup
 
 One Excel file with every order the couriers picked up on one day (transit time), for accounting. Bulacan and all FBS-PH warehouses.
 
-1. BigSeller Orders page > **Pickup download**.
+1. BigSeller Orders page > **Pickup**.
 2. Choose the pickup date (yesterday is already chosen) and click **Download**. It takes 1 to 5 minutes. Keep the tab open.
 
 - Orders canceled after pickup are in the file. Orders completed on that day without a transit time are added, with a note in the last column.

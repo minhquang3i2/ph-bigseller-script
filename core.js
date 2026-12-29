@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.9
+// @version      5.10
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.9';
+  var VERSION = '5.10';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -2621,11 +2621,11 @@
   }
   function pdBuild() {
     if (pdBox) return;
-    pdBtn = mpEl('div', 'position:fixed;left:' + (/^[A-Z]$/.test(ltPc) ? 548 : 432) + 'px;bottom:14px;z-index:2147483600;background:#0369a1;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#11015; Pickup download');
+    pdBtn = mpEl('div', 'position:fixed;left:' + (/^[A-Z]$/.test(ltPc) ? 548 : 432) + 'px;bottom:14px;z-index:2147483600;background:#0369a1;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#11015; Pickup');
     pdBtn.setAttribute('data-bssg', 'pd-btn');
     pdBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:440px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #0369a1;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
     pdBox.setAttribute('data-bssg', 'pd-box');
-    pdBox.innerHTML = '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Pickup download <span style="float:right;cursor:pointer;font-size:18px" data-pd="close">&times;</span></div>' +
+    pdBox.innerHTML = '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Pickup <span style="float:right;cursor:pointer;font-size:18px" data-pd="close">&times;</span></div>' +
       '<div style="color:#555;font-size:12px">One Excel file with all orders the couriers picked up on one day. Warehouses: Bulacan and FBS-PH. This only reads orders.</div>' +
       '<label style="display:block;font-weight:700;margin-top:8px">Pickup date (transit time)<input type="date" data-pd="day" style="width:100%;box-sizing:border-box;font-family:inherit;font-size:16px;padding:6px 8px;margin-top:2px"></label><div data-pd="btns"></div>' +
       '<div data-pd="msg" style="margin-top:8px;white-space:pre-wrap;font-weight:600"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
