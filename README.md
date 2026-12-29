@@ -36,6 +36,17 @@ Works only on a computer that opened the Orders page once with `#phstickers=on` 
 
 The table is right only for stickers printed this way. Stickers printed from the Orders page come out in BigSeller's own order.
 
+## Pickup download
+
+One Excel file with every order the couriers picked up on one day (transit time), for accounting. Bulacan and all FBS-PH warehouses.
+
+1. BigSeller Orders page > **Pickup download**.
+2. Choose the pickup date (yesterday is already chosen) and click **Download**. It takes 1 to 5 minutes. Keep the tab open.
+
+- Orders canceled after pickup are in the file. Orders completed on that day without a transit time are added, with a note in the last column.
+- The number of orders must be the same as BigSeller's own count. If not, no file is saved and the box says why.
+- It only reads orders.
+
 ## Print sticker (1 PC, up to 3 printers)
 
 1. On the PC with the printers: download this repo as ZIP, unzip, double-click `print-helper/start-helper.cmd`. Keep the window open.
@@ -52,5 +63,5 @@ Without the helper the stickers print one list at a time.
 - Each computer checks `core.js` on `main` every 5 minutes. **A push to `main` goes to all computers** in about 5 to 10 minutes. The page reloads by itself only after 3 minutes with no clicks, and never during a run, with orders ticked or with a dialog open.
 - If a new version fails to start, the computer goes back to the copy inside `mark-printed.user.js`. A version that starts but works wrongly is NOT caught: release the old code with a higher number.
 - For each release, raise `// @version` and `var VERSION` in `core.js` together. Never lower them. Rebuild `mark-printed.user.js` with the same number.
-- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
+- Before a push, run `node test.js`, `node test_lists.js`, `node test_summary_list.js`, `node test_stickers.js`, `node test_print_sticker.js`, `node test_pickup_download.js` and `node test_loader.js` (Playwright and Chromium). All must say `PASS ALL`.
 - Never put passwords, tokens, setup links, install links, connect codes, internal links or order data in this repo.

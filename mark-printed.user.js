@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.8
+// @version      5.9
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.8';
+  window.__phmpLoader = '5.9';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.8' };
+  var bundled = { v: '5.9' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.8
+// @version      5.9
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.8';
+  var VERSION = '5.9';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -322,7 +322,7 @@
   window.__phmpIdle = function () {
     if (Date.now() - lastInput <= 180000) return false;
     // 4.3 (tự cập nhật mỗi 5 phút): đang chạy, đang mở tờ in, đang chờ xem khung đỏ, đang tích đơn hay mở hộp thoại thì KHÔNG F5.
-    if (mpBusy || slBusy || slWait || slPlan || mpFound) return false;
+    if (mpBusy || slBusy || slWait || slPlan || mpFound || pdBusy) return false;
     if (psJobs.some(function (j) { return j.state === 'wait' || j.state === 'run' || j.state === 'look' || j.ask; })) return false;      // 5.3: đang in tem, hoặc đang chờ người bấm
     if (document.querySelector('.ant-checkbox-checked, .ant-checkbox-indeterminate, .vxe-table .is--checked')) return false;
     var md = document.querySelectorAll('.ant-modal, .ant-drawer-open, .el-dialog');
@@ -2499,6 +2499,234 @@
     document.body.appendChild(ltBtn); document.body.appendChild(ltBox); ltDraw();
   }
 
+  // ===== 5.9: PICKUP DOWNLOAD: tải đơn hãng đã lấy của ĐÚNG một ngày (kho Bulacan + mọi kho FBS-PH) =====
+  //   Trang All Orders không cho lọc theo Transit Time, nhưng lệnh xuất của chính BigSeller nhận timeType 9 = Transit (soi thật 29/12).
+  //   Kiểm 23–27/12: 77.593 mã trong file Pickup cũ đều có trong bản xuất này, không thiếu mã nào.
+  //   Thêm đơn hoàn thành đúng ngày đó (timeType 11) mà trống Transit Time, ghi rõ ở cột Note. Chỉ ĐỌC, không đổi gì trên đơn.
+  //   Bản xuất có một dòng cho mỗi SKU → gộp theo mã đơn + mã vận đơn. Số đơn phải khớp số BigSeller đếm riêng, lệch thì không lưu file.
+  //   Có lần lệnh xuất đứng yên giữa chừng (29/12: 753/10.753 suốt 5 phút) → đứng quá STALL_MS thì gửi lại lệnh mới.
+  var PD = {
+    COUNT_URL: '/api/v1/order/getOrderStatusCount.json', TPL_URL: '/api/v1/order/getOrderExportTemplate.json', X: '/api/v1/excel/',
+    TPL_NAME: 'Trạng thái đơn hàng (c.h)', HOME: 'Kho PH - Bulacan', FBS: /^FBS-PH/, COLS: ['Tracking Number', 'Order No', 'Marketplace Status', 'Order Shipped Time', 'Transit Time'],
+    POLL_MS: 3000, STALL_MS: 90000, TRIES: 3, MAX: 150000, SEEN_KEY: 'bssg_pd_done_v1', NOTE: 'Completed, no transit time'
+  };
+  window.__bssgPD = PD;
+  var pdBox = null, pdBtn = null, pdBusy = false;
+  function pdQ(k) { return pdBox.querySelector('[data-pd="' + k + '"]'); }
+  function pdMsg(t, color) { var m = pdQ('msg'); m.textContent = t; m.style.color = color || '#111'; }
+  function pdIso(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  function pdYesterday() { var d = new Date(); d.setDate(d.getDate() - 1); return pdIso(d); }
+  function pdShow(iso) { var a = iso.split('-'); return a[2] + ' ' + 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[a[1] - 1] + ' ' + a[0]; }      // giống cách BigSeller ghi ngày
+  function pdQuery(type, day, wh) {
+    return { status: '', searchType: 'orderNo', searchContent: '', inquireType: 2, historyOrder: 0, desc: 1, orderBy: 'orderTime', allOrder: true,
+      timeType: type, days: '', beginDate: day, endDate: day, warehouseIdList: wh };
+  }
+  function pdForm(o) { return Object.keys(o).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(o[k]); }).join('&'); }
+  function pdCount(type, day, wh) {
+    var q = pdQuery(type, day, wh); q.pageNo = 1; q.pageSize = 1;
+    return mpPostRetry(MP.LIST_URL, q).then(function (j) {
+      var n = j.data && j.data.page && j.data.page.totalSize;
+      if (typeof n !== 'number') throw new Error('BigSeller did not give the number of orders.');
+      return n;
+    });
+  }
+  function pdWarehouses() {      // KHÔNG gửi status: có status '' thì BigSeller không trả danh sách kho (thử thật 29/12)
+    return mpPostRetry(PD.COUNT_URL, { timeType: 1, days: '', beginDate: '', endDate: '', searchType: 'orderNo', searchContent: '', inquireType: 2, showLogisticsArr: 0, showStoreArr: 0, historyOrder: 0, allOrder: true, desc: 1, orderBy: 'orderTime' }).then(function (j) {
+      var m = (j.data && j.data.warehouseMap) || {}, home = [], fbs = [];
+      Object.keys(m).forEach(function (id) { if (m[id] === PD.HOME) home.push(id); else if (PD.FBS.test(m[id])) fbs.push(id); });
+      if (home.length !== 1 || !fbs.length) throw new Error('Cannot find the warehouses "' + PD.HOME + '" and "FBS-PH…" on this account.');
+      return home.concat(fbs).map(Number);
+    });
+  }
+  function pdTemplate() {
+    return fetch(PD.TPL_URL, { credentials: 'include' }).then(function (r) { return r.json(); }).then(function (j) {
+      var l = (j.data && (j.data.exportTemplateList || j.data)) || [], t = Array.isArray(l) && l.filter(function (x) { return x.templateName === PD.TPL_NAME; })[0];
+      if (!t) throw new Error('The export template "' + PD.TPL_NAME + '" is not on this account.');
+      return t.id;
+    });
+  }
+  function pdUnzip(buf) {      // zip của BigSeller → [chữ của từng file]
+    var v = new DataView(buf), u = new Uint8Array(buf), e = buf.byteLength - 22, out = [];
+    while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('The file from BigSeller is damaged.');
+    var n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true), jobs = [];
+    for (var i = 0; i < n; i++) {
+      var how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), lo = v.getUint32(p + 42, true);
+      var at = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true), raw = u.slice(at, at + size);
+      jobs.push(how === 0 ? Promise.resolve(raw) : new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      p += 46 + v.getUint16(p + 28, true) + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    return Promise.all(jobs).then(function (a) { return a.map(function (x) { return new TextDecoder('utf-8').decode(x); }); });
+  }
+  function pdCsv(t) {
+    var rows = [], row = [], cell = '', q = false; t = t.replace(/^\ufeff/, '');
+    for (var i = 0; i < t.length; i++) {
+      var c = t[i];
+      if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+      else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
+      else if (c !== '\r') cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter(function (r) { return r.some(function (x) { return x.trim(); }); });
+  }
+  function pdMerge(files) {      // mỗi đơn một dòng, theo thứ tự PD.COLS
+    var seen = {}, out = [];
+    files.forEach(function (t) {
+      var rows = pdCsv(t), head = (rows.shift() || []).map(function (x) { return x.trim(); }), at = PD.COLS.map(function (c) { return head.indexOf(c); });
+      if (at.some(function (x) { return x < 0; })) throw new Error('The columns of the BigSeller file changed. Set BigSeller to English and try again.');
+      rows.forEach(function (r) {
+        var o = at.map(function (i) { return String(r[i] || '').trim(); }), k = o[1] + '|' + o[0];
+        if (!seen[k]) { seen[k] = 1; out.push(o); }
+      });
+    });
+    return out;
+  }
+  function pdExport(type, day, wh, tpl, want, say, tries) {
+    var mark = Date.now(), q = pdQuery(type, day, wh);
+    q.warehouseIdList = wh.join(','); q.templateId = tpl; q.exportType = 0; q.exportFileType = 'csv'; q.orderExportProgressMark = mark;
+    function again(why) { if ((tries || 1) >= PD.TRIES) throw new Error(why); say('BigSeller is slow. Trying again…'); return mpSleep(PD.POLL_MS).then(function () { return pdExport(type, day, wh, tpl, want, say, (tries || 1) + 1); }); }
+    return mpPostRetry(PD.X + 'orderExport.json', pdForm(q), true).then(function () {
+      var last = '', since = Date.now();
+      function poll() {
+        return mpSleep(PD.POLL_MS).then(function () { return mpPostRetry(PD.X + 'getOrderExportProgress.json', pdForm({ exportMark: mark }), true); }).then(function (j) {
+          var d = j.data || {}, now = String(d.currentNum || 0);
+          if (d.status === 'finish') return true;
+          if (d.status === 'empty') return false;
+          if (d.status === 'fail') return null;
+          if (Number(d.totalNum) > PD.MAX) throw new Error('BigSeller wants to export ' + d.totalNum + ' orders. That is too many for one day.');
+          say(now + ' / ' + (d.totalNum || want) + ' orders');
+          if (now !== last) { last = now; since = Date.now(); }
+          return Date.now() - since > PD.STALL_MS ? null : poll();
+        });
+      }
+      return poll();
+    }).then(function (ok) {
+      if (ok === null) return again('BigSeller could not make the file. Please try again later.');
+      if (ok === false) { if (want) return again('BigSeller gave an empty file, but ' + want + ' orders are expected.'); return []; }
+      return mpPostRetry(PD.X + 'downloadOrderExportUrl.json', pdForm({ exportMark: mark }), true).then(function (j) {
+        var urls = [].concat((j.data && j.data.downloadUrls) || []);
+        if (!urls.length) throw new Error('BigSeller did not give the file.');
+        return Promise.all(urls.map(function (u) { return fetch(u).then(function (r) { if (!r.ok) throw new Error('Cannot get the file (' + r.status + ').'); return r.arrayBuffer(); }).then(pdUnzip); }));
+      }).then(function (a) {
+        var rows = pdMerge([].concat.apply([], a));
+        if (rows.length !== want) return again('The file has ' + rows.length + ' orders, but BigSeller counts ' + want + '.');
+        return rows;
+      });
+    });
+  }
+  // Đơn đã giao cho kế toán theo ngày hoàn thành: nhớ lại, để sau này BigSeller điền Transit Time thì không vào file ngày khác lần nữa.
+  function pdSeen() { try { return JSON.parse(localStorage.getItem(PD.SEEN_KEY) || '{}') || {}; } catch (e) { return {}; } }
+  function pdBuildRows(day, transit, done) {
+    var show = pdShow(day), seen = pdSeen(), have = {}, out = [], skip = 0, add = 0;
+    function key(r) { return r[0] || r[1]; }
+    transit.forEach(function (r) {
+      if (r[4].indexOf(show) !== 0) throw new Error('BigSeller gave an order of another day (' + (r[4] || 'no transit time') + ').');
+      have[key(r)] = 1;
+      if (seen[key(r)] && seen[key(r)] !== day) { skip++; return; }
+      out.push(r.concat(show, ''));
+    });
+    done.forEach(function (r) {
+      var k = key(r); if (r[4] || have[k]) return;
+      if (seen[k] && seen[k] !== day) { skip++; return; }
+      have[k] = 1; add++; out.push(r.concat(show, PD.NOTE));
+    });
+    return { rows: out, transit: transit.length, added: add, skipped: skip };
+  }
+  function pdRemember(day, rows) {
+    var s = pdSeen(), old = new Date(); old.setDate(old.getDate() - 90); old = pdIso(old);
+    Object.keys(s).forEach(function (k) { if (s[k] < old) delete s[k]; });
+    rows.forEach(function (r) { if (r[6]) s[r[0] || r[1]] = day; });
+    try { localStorage.setItem(PD.SEEN_KEY, JSON.stringify(s)); } catch (e) {}
+  }
+  var pdCrcT = null;
+  function pdCrc(u) {
+    if (!pdCrcT) { pdCrcT = []; for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; pdCrcT.push(c >>> 0); } }
+    var x = 0xFFFFFFFF; for (var i = 0; i < u.length; i++) x = pdCrcT[(x ^ u[i]) & 255] ^ (x >>> 8); return (x ^ 0xFFFFFFFF) >>> 0;
+  }
+  function pdXlsx(rows) {      // Excel, mọi ô là CHỮ: mã đơn dài không bị Excel đổi thành số
+    function esc(s) { return String(s).replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    var ns = 'http://schemas.openxmlformats.org/', X = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+    var sheet = X + '<worksheet xmlns="' + ns + 'spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><cols><col min="1" max="5" width="22" customWidth="1"/><col min="6" max="6" width="13" customWidth="1"/><col min="7" max="7" width="28" customWidth="1"/></cols><sheetData>' +
+      rows.map(function (r, i) { return '<row r="' + (i + 1) + '">' + r.map(function (c, j) { return c === '' ? '' : '<c r="' + 'ABCDEFG'[j] + (i + 1) + '" t="inlineStr"><is><t>' + esc(c) + '</t></is></c>'; }).join('') + '</row>'; }).join('') + '</sheetData></worksheet>';
+    var parts = [
+      ['[Content_Types].xml', X + '<Types xmlns="' + ns + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'],
+      ['_rels/.rels', X + '<Relationships xmlns="' + ns + 'package/2006/relationships"><Relationship Id="rId1" Type="' + ns + 'officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+      ['xl/workbook.xml', X + '<workbook xmlns="' + ns + 'spreadsheetml/2006/main" xmlns:r="' + ns + 'officeDocument/2006/relationships"><sheets><sheet name="Pickup" sheetId="1" r:id="rId1"/></sheets></workbook>'],
+      ['xl/_rels/workbook.xml.rels', X + '<Relationships xmlns="' + ns + 'package/2006/relationships"><Relationship Id="rId1" Type="' + ns + 'officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>'],
+      ['xl/worksheets/sheet1.xml', sheet]];
+    var enc = new TextEncoder();
+    return Promise.all(parts.map(function (p) {
+      var raw = enc.encode(p[1]);
+      return new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer().then(function (z) { return { name: enc.encode(p[0]), size: raw.length, crc: pdCrc(raw), z: new Uint8Array(z) }; });
+    })).then(function (fs) {
+      var out = [], dir = [], at = 0, dirLen = 0;
+      function head(f, central) {
+        var b = new DataView(new ArrayBuffer(central ? 46 : 30)), o = central ? 2 : 0;
+        b.setUint32(0, central ? 0x02014b50 : 0x04034b50, true); if (central) b.setUint16(4, 20, true);
+        b.setUint16(4 + o, 20, true); b.setUint16(8 + o, 8, true); b.setUint16(12 + o, 33, true); b.setUint32(14 + o, f.crc, true); b.setUint32(18 + o, f.z.length, true); b.setUint32(22 + o, f.size, true); b.setUint16(26 + o, f.name.length, true);
+        if (central) b.setUint32(42, f.at, true);
+        return b.buffer;
+      }
+      fs.forEach(function (f) { f.at = at; out.push(head(f), f.name, f.z); at += 30 + f.name.length + f.z.length; });
+      fs.forEach(function (f) { dir.push(head(f, true), f.name); dirLen += 46 + f.name.length; });
+      var e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, fs.length, true); e.setUint16(10, fs.length, true); e.setUint32(12, dirLen, true); e.setUint32(16, at, true);
+      return new Blob(out.concat(dir, [e.buffer]), { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    });
+  }
+  function pdRun() {
+    if (pdBusy) return;
+    var day = pdQ('day').value;
+    if (!/^\d{4}-\d\d-\d\d$/.test(day)) { pdMsg('Choose the pickup date.', '#dc2626'); return; }
+    if (day > pdYesterday()) { pdMsg('This day is not finished. Choose yesterday or an earlier day.', '#dc2626'); return; }
+    pdBusy = true; pdQ('go').disabled = true; pdQ('go').style.opacity = .5; pdQ('day').disabled = true;
+    var wh, tpl, nT, nD, transit, res;
+    function step(i, t) { pdMsg('Step ' + i + ' of 3: ' + t + '\nKeep this tab open.'); }
+    step(1, 'counting orders…');
+    return pdWarehouses().then(function (w) { wh = w; return pdTemplate(); }).then(function (t) { tpl = t; return pdCount(9, day, wh); }).then(function (n) { nT = n; return mpSleep(800); })
+      .then(function () { return pdCount(11, day, wh); }).then(function (n) {
+        nD = n;
+        if (!nT) throw new Error('BigSeller has no picked-up orders on ' + pdShow(day) + '.');
+        if (nT > PD.MAX || nD > PD.MAX) throw new Error('Too many orders for one day (' + Math.max(nT, nD) + ').');
+        step(2, 'picked-up orders…');
+        return pdExport(9, day, wh, tpl, nT, function (t) { step(2, 'picked-up orders… ' + t); });
+      }).then(function (r) {
+        transit = r; step(3, 'completed orders without a transit time…');
+        return nD ? pdExport(11, day, wh, tpl, nD, function (t) { step(3, 'completed orders without a transit time… ' + t); }) : [];
+      }).then(function (done) { res = pdBuildRows(day, transit, done); return pdXlsx([PD.COLS.concat('Pickup Date', 'Note')].concat(res.rows)); })
+      .then(function (blob) {
+        var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'Pickup ' + day + '.xlsx';
+        document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 60000);
+        pdRemember(day, res.rows);
+        pdMsg('Done. ' + res.rows.length + ' orders for ' + pdShow(day) + '.\nPicked up: ' + res.transit + ' (same as BigSeller).\nCompleted without a transit time: ' + res.added + '.' +
+          (res.skipped ? '\nLeft out, already in the file of another day: ' + res.skipped + '.' : ''), '#16a34a');
+      }).catch(function (e) { pdMsg('No file was saved. ' + (e && e.message || e), '#dc2626'); })
+      .then(function () { pdBusy = false; pdQ('go').disabled = false; pdQ('go').style.opacity = 1; pdQ('day').disabled = false; });
+  }
+  function pdBuild() {
+    if (pdBox) return;
+    pdBtn = mpEl('div', 'position:fixed;left:' + (/^[A-Z]$/.test(ltPc) ? 548 : 432) + 'px;bottom:14px;z-index:2147483600;background:#0369a1;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);', '&#11015; Pickup download');
+    pdBtn.setAttribute('data-bssg', 'pd-btn');
+    pdBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483601;width:440px;max-width:92vw;max-height:80vh;overflow:auto;background:#fff;color:#111;border:2px solid #0369a1;border-radius:8px;padding:12px 14px;font:13px/1.45 ' + FONT + ';box-shadow:0 8px 24px rgba(15,23,42,.18);display:none;');
+    pdBox.setAttribute('data-bssg', 'pd-box');
+    pdBox.innerHTML = '<div style="font-weight:700;font-size:16px;margin-bottom:4px">Pickup download <span style="float:right;cursor:pointer;font-size:18px" data-pd="close">&times;</span></div>' +
+      '<div style="color:#555;font-size:12px">One Excel file with all orders the couriers picked up on one day. Warehouses: Bulacan and FBS-PH. This only reads orders.</div>' +
+      '<label style="display:block;font-weight:700;margin-top:8px">Pickup date (transit time)<input type="date" data-pd="day" style="width:100%;box-sizing:border-box;font-family:inherit;font-size:16px;padding:6px 8px;margin-top:2px"></label><div data-pd="btns"></div>' +
+      '<div data-pd="msg" style="margin-top:8px;white-space:pre-wrap;font-weight:600"></div><div style="color:#888;font-size:11px;margin-top:6px">v' + VERSION + '</div>';
+    var b = mpButton('Download', true); b.style.cssText += ';display:block;width:100%;font-size:17px;padding:9px;margin:8px 0 0;background:#0369a1;border-color:#0369a1'; b.setAttribute('data-pd', 'go');
+    pdQ('btns').appendChild(b); b.addEventListener('click', pdRun);
+    function shut() { pdBox.style.display = 'none'; }
+    pdQ('close').addEventListener('click', shut); [mpBtn, slBtn, psBtn, ltBtn].forEach(function (x) { if (x) x.addEventListener('click', shut); });
+    pdBtn.addEventListener('click', function () {
+      var open = pdBox.style.display === 'none'; pdBox.style.display = open ? 'block' : 'none'; if (!open) return;
+      [mpBox, slBox, psBox, ltBox].forEach(function (x) { if (x) x.style.display = 'none'; });
+      if (!pdBusy) { pdQ('day').max = pdYesterday(); if (!pdQ('day').value) pdQ('day').value = pdYesterday(); }
+    });
+    window.addEventListener('beforeunload', function (ev) { if (pdBusy) { ev.preventDefault(); ev.returnValue = ''; } });
+    document.body.appendChild(pdBtn); document.body.appendChild(pdBox);
+  }
+
   function mpInit() {
     if (!/\/web\/order\//.test(location.pathname)) return;
     if (!document.body) { setTimeout(mpInit, 300); return; }
@@ -2509,6 +2737,7 @@
     try { stFlag(); slStickBtn(); window.addEventListener('hashchange', function () { stFlag(); slStickBtn(); }); } catch (e) { console.error('[Sort Guard] Stickers', e); }
     try { psBuild(); upLink(psBox); } catch (e) { console.error('[Sort Guard] Print sticker', e); }
     try { ltBuild(); window.addEventListener('hashchange', function () { if (/#phlists=/.test(location.hash)) ltBuild(); }); } catch (e) { console.error('[Sort Guard] Lists', e); }
+    try { pdBuild(); upLink(pdBox); } catch (e) { console.error('[Sort Guard] Pickup download', e); }
   }
 
   setInterval(tick, 400);
