@@ -3138,19 +3138,20 @@
     [mpBox, slBox, psBox, ltBox, pdBox, pkBox].forEach(function (x) { if (x) x.style.display = 'none'; }); lsBox.style.display = 'block';
   }
 
-  // ===== 5.14: OUT OF STOCK: cột «OSS» ở tab Dispatch → ký hiệu «Hết hàng» + ngày hết hàng trong ghi chú đơn, 2 giờ một lần (mặc định TẮT) =====
+  // ===== 5.14: OUT OF STOCK: cột «OSS» ở tab Dispatch → ký hiệu «Hết hàng» + ngày hết hàng trong ghi chú đơn, 15 phút một lần (mặc định TẮT) =====
   //   Chủ dự án 02/01/2027. Bật trên từng máy bằng link riêng …/web/order/index.htm#phoos=<mã file Google Sheet>. Tắt: #phoos=off.
   //   KHÔNG ghi mã file vào đây: repo này công khai, mà file đó ai có link cũng sửa được.
   //   Đọc cả cột, bỏ qua ô trống và khoảng cách dòng; so với số đếm của chính sheet (ô ngay trên chữ OSS) để biết có sót không.
   //   Ngày = cột «Skip date» của tab Data (kho chép sang cuối ngày); mã chưa có ở đó = ngày máy thấy lần đầu. Ngày đã ghi thì không đổi.
+  //   Cho nhẹ: lượt 15 phút chỉ tra mã chưa xong (mới nhập, chưa thấy trong BigSeller), không có mã mới thì không gọi BigSeller. 2 giờ quét lại cả cột một lần.
   //   Chỉ THÊM ký hiệu, không gỡ. Nhiều máy cùng bật không sao: đơn có ký hiệu rồi thì bỏ qua.
   var OS = {
     ID_KEY: 'bssg_oos_sheet', LAST_KEY: 'bssg_oos_last', TITLE: 'Hết hàng', GID: '1815286230', COL: 'AL', HEAD_ROW: 7, HEAD_RE: /^(OSS|OOS)$/i,
-    EVERY_MS: 7200000, RETRY_MS: 900000, FIRST_MS: 20000, FIND: 500, BATCH: 50, PAUSE_MS: 1200, READ_MS: 2000, WAREHOUSE: 22168, OPEN: /^(new|processing|voided)$/,
+    EVERY_MS: 900000, FULL_MS: 7200000, RETRY_MS: 300000, FIRST_MS: 20000, FIND: 500, BATCH: 50, PAUSE_MS: 1200, READ_MS: 2000, WAREHOUSE: 22168, OPEN: /^(new|processing|voided)$/,
     CODE_RE: /^(?=.*\d)[A-Z0-9-]{8,40}$/, NOTE_RE: /(?:^|\|)\s*Out of stock:\s*(\d{4}-\d\d-\d\d)\s*(?=\||$)/i, ONLY: null      // ONLY = mảng mã đơn: chỉ ghi đúng các đơn đó (lúc thử)
   };
   window.__bssgOS = OS;
-  var osBox = null, osBtn = null, osBusy = false, osMark = null;
+  var osBox = null, osBtn = null, osBusy = false, osMark = null, osDone = {}, osFullAt = 0;      // osDone: mã đã xử lý xong, chỉ nhớ trong tab này
   function osId() { return psGet(OS.ID_KEY); }
   function osLast() { return ltJson(OS.LAST_KEY, {}); }
   function osQ(k) { return osBox.querySelector('[data-os="' + k + '"]'); }
@@ -3184,10 +3185,12 @@
         var k = osCode(x); if (!k || seen[k]) return; seen[k] = 1;
         if (OS.CODE_RE.test(k)) out.codes.push(k); else out.bad.push(k.slice(0, 40));
       });
-      return osGviz('sheet=Data', 'Z2:AA', 'select Z, AA where Z is not null and AA is not null');
-    }).then(function (rows) {
-      rows.forEach(function (r) { var k = osCode(r[0]), d = osDay(r[1]); if (k && d && (!out.day[k] || d < out.day[k])) out.day[k] = d; });
       return out;
+    });
+  }
+  function osDays(sh) {
+    return osGviz('sheet=Data', 'Z2:AA', 'select Z, AA where Z is not null and AA is not null').then(function (rows) {
+      rows.forEach(function (r) { var k = osCode(r[0]), d = osDay(r[1]); if (k && d && (!sh.day[k] || d < sh.day[k])) sh.day[k] = d; });
     });
   }
   function osFindMark() {
@@ -3220,7 +3223,7 @@
   function osWhy(r) {      // '' = được đánh dấu
     var s = slState(r);
     if (Number(r.warehouseId) !== OS.WAREHOUSE) return 'other warehouse';
-    if (r.inCancel || /cancel/.test(s)) return 'canceled';
+    if (/cancel/.test(s) || /^cancell?ed$/i.test(String(r.inCancel || ''))) return 'canceled';      // khách mới xin huỷ mà đơn còn mở thì vẫn đánh dấu
     return OS.OPEN.test(s) ? '' : 'already shipped';
   }
   function osText(r, day) { var n = ltNote(r); return OS.NOTE_RE.test(n) ? n : (n ? n + ' | ' : '') + 'Out of stock: ' + day; }
@@ -3229,20 +3232,22 @@
     function next() { if (i >= list.length) return Promise.resolve(); var part = list.slice(i, i + OS.BATCH); i += OS.BATCH; return fn(part, i).then(function () { return mpSleep(OS.PAUSE_MS); }).then(next); }
     return next();
   }
-  function osWork(write) {
+  function osWork(write, full) {
     var sh, today = mnl(Date.now()).slice(0, 10), res = { skip: {}, mark: 0, note: 0, had: 0 }, todo = [], noted = [], want = {};
     osSay('Reading the Dispatch tab…');
     return osFindMark().then(osSheet).then(function (s) {
       sh = s; res.codes = s.codes.length; res.bad = s.bad; res.short = Math.max(0, s.count - s.codes.length - s.bad.length);
-      return osFind(s.codes, function (n, all) { osSay('Looking for orders… ' + n + ' of ' + all); });
+      s.look = full ? s.codes : s.codes.filter(function (c) { return !osDone[c]; }); res.looked = s.look.length; res.full = full;
+      if (!s.look.length) return [];
+      return osDays(s).then(function () { return osFind(s.look, function (n, all) { osSay('Looking for orders… ' + n + ' of ' + all); }); });
     }).then(function (rows) {
       var got = {}; rows.forEach(function (r) { got[osCode(r.trackingNo)] = 1; });
-      res.missing = sh.codes.filter(function (c) { return !got[c]; });
+      res.missing = sh.look.filter(function (c) { return !got[c]; });
       if (OS.ONLY) rows = rows.filter(function (r) { return OS.ONLY.indexOf(r.platformOrderId) >= 0; });
       rows.forEach(function (r) {
-        var w = osWhy(r), t; if (w) { res.skip[w] = (res.skip[w] || 0) + 1; return; }
+        var w = osWhy(r), t; if (w) { res.skip[w] = (res.skip[w] || 0) + 1; osDone[osCode(r.trackingNo)] = 1; return; }
         if (osHas(r)) res.had++; else todo.push(r);
-        t = osText(r, sh.day[osCode(r.trackingNo)] || today); want[r.id] = t; if (t !== ltNote(r)) noted.push(r);
+        t = osText(r, sh.day[osCode(r.trackingNo)] || today); want[r.id] = t; if (t !== ltNote(r)) noted.push(r); else if (osHas(r)) osDone[osCode(r.trackingNo)] = 1;
       });
       res.todo = todo.length;
       if (!write || (!todo.length && !noted.length)) return;
@@ -3261,13 +3266,14 @@
         var by = {}; now.forEach(function (r) { by[r.id] = r; });
         res.mark = todo.filter(function (r) { return by[r.id] && osHas(by[r.id]); }).length;
         res.note = noted.filter(function (r) { return by[r.id] && ltNote(by[r.id]) === want[r.id]; }).length;
+        todo.concat(noted).forEach(function (r) { var x = by[r.id]; if (x && osHas(x) && ltNote(x) === want[r.id]) osDone[osCode(r.trackingNo)] = 1; });
         res.markFail = todo.length - res.mark; res.noteFail = noted.length - res.note;
       });
     }).then(function () { return res; });
   }
   function osReport(r, write) {
     var s = Object.keys(r.skip).map(function (k) { return r.skip[k] + ' ' + k; });
-    return [r.codes + ' tracking numbers in the OSS column.',
+    return [r.codes + ' tracking numbers in the OSS column' + (r.full ? '.' : ', ' + r.looked + ' of them new since the last check.'),
       write ? r.mark + ' orders marked now, ' + r.had + ' had the mark before.' : r.todo + ' orders will get the mark, ' + r.had + ' have it already.',
       write && r.note ? r.note + ' orders got the out-of-stock date.' : '', s.length ? 'Not marked: ' + s.join(', ') + '.' : '',
       r.missing.length ? 'Not found in BigSeller (' + r.missing.length + '): ' + r.missing.slice(0, 20).join(' ') : '', r.bad.length ? 'Not a tracking number (' + r.bad.length + '): ' + r.bad.slice(0, 20).join(' ') : '',
@@ -3283,7 +3289,9 @@
       if (auto && !osDue()) return;      // tab khác vừa chạy xong
       osBusy = true; osLook();
       var rec = osLast(); if (write) { rec.tried = Date.now(); ltKeep(OS.LAST_KEY, rec); }
-      return osWork(write).then(function (r) {
+      var full = !auto || Date.now() - osFullAt >= OS.FULL_MS;
+      return osWork(write, full).then(function (r) {
+        if (write && full) osFullAt = Date.now();
         var t = osReport(r, write); if (write) ltKeep(OS.LAST_KEY, { at: Date.now(), tried: Date.now(), text: t, warn: /WARNING/.test(t) });
         osSay((write ? 'Done at ' : 'Check only, nothing was changed. ') + (write ? mnl(Date.now()) + ' (Manila).' : '') + '\n' + t, /WARNING/.test(t) ? '#b45309' : '#15803d');
       }).catch(function (e) {
@@ -3298,7 +3306,7 @@
     if (!osBtn) return; var l = osLast(), bad = l.err || l.warn;
     osBtn.textContent = osBusy ? 'Out of stock: working…' : 'Out of stock' + (l.at ? ' ' + mnl(l.at).slice(11) : '') + (bad ? ' !' : ''); osBtn.style.background = bad ? '#b45309' : '#be123c';
     ['run', 'look'].forEach(function (k) { osQ(k).disabled = osBusy; osQ(k).style.opacity = osBusy ? .5 : 1; });
-    osQ('next').textContent = 'Runs by itself every 2 hours while a BigSeller Orders tab is open on this computer.' + (l.at ? ' Last: ' + mnl(l.at) + ' (Manila).' : '');
+    osQ('next').textContent = 'Runs by itself every 15 minutes while a BigSeller Orders tab is open on this computer.' + (l.at ? ' Last: ' + mnl(l.at) + ' (Manila).' : '');
   }
   function osFlag() {
     var m = /#phoos=(off|[\w-]{20,})$/.exec(location.hash); if (!m) return;
@@ -3324,6 +3332,7 @@
     var l = osLast(); if (l.err || l.text) osSay(l.err || l.text, l.err ? '#b91c1c' : '#111');
     osLook();
   }
+  OS.tick = osTick;
   function osTick() { if (osId() && !osBusy && osDue()) osRun(true, true); }
 
   function mpInit() {
