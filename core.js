@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.15
+// @version      5.16
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.15';
+  var VERSION = '5.16';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -3310,9 +3310,9 @@
     osFlag();
     if (!osId()) { if (osBox) { osBox.remove(); osBtn.remove(); osBox = osBtn = null; } return; }
     if (osBox) return;
-    osBtn = mpEl('div', 'position:fixed;left:140px;bottom:56px;z-index:2147483599;color:#fff;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);');
+    osBtn = mpEl('div', 'position:fixed;left:' + (pdBtn ? pdBtn.offsetLeft + pdBtn.offsetWidth + 12 : 548) + 'px;bottom:14px;z-index:2147483600;color:#fff;white-space:nowrap;font:700 13px ' + FONT + ';padding:8px 12px;border-radius:8px;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.18);');
     osBtn.setAttribute('data-bssg', 'os-btn');
-    osBox = mpEl('div', 'position:fixed;left:14px;bottom:96px;z-index:2147483602;width:440px;max-width:92vw;max-height:76vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:2px solid #be123c;border-radius:10px;padding:12px 14px;font:13px/1.5 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35);display:none');
+    osBox = mpEl('div', 'position:fixed;left:14px;bottom:56px;z-index:2147483602;width:440px;max-width:92vw;max-height:80vh;overflow:auto;box-sizing:border-box;background:#fff;color:#111;border:2px solid #be123c;border-radius:10px;padding:12px 14px;font:13px/1.5 ' + FONT + ';box-shadow:0 8px 40px rgba(15,23,42,.35);display:none');
     osBox.setAttribute('data-bssg', 'os-box');
     osBox.innerHTML = '<div style="font-weight:700;font-size:16px">Out of stock <span style="float:right;cursor:pointer;font-size:20px" data-os="close">&times;</span></div>' +
       '<div>Orders in the OSS column of the Dispatch tab get the mark "' + OS.TITLE + '" and the date.</div><div data-os="next" style="color:#555"></div><div data-os="btns" style="margin-top:6px"></div>' +
@@ -3320,8 +3320,13 @@
     var a = mpButton('Run now', true), b = mpButton('Check only', false); a.setAttribute('data-os', 'run'); b.setAttribute('data-os', 'look'); osQ('btns').appendChild(a); osQ('btns').appendChild(b);
     document.body.appendChild(osBtn); document.body.appendChild(osBox);
     a.addEventListener('click', function () { osRun(true); }); b.addEventListener('click', function () { osRun(false); });
-    osBtn.addEventListener('click', function () { osBox.style.display = osBox.style.display === 'none' ? 'block' : 'none'; });
-    osQ('close').addEventListener('click', function () { osBox.style.display = 'none'; });
+    var shut = function () { if (osBox) osBox.style.display = 'none'; };
+    [mpBtn, slBtn, psBtn, ltBtn, pdBtn].forEach(function (x) { if (x) x.addEventListener('click', shut); });
+    osBtn.addEventListener('click', function () {
+      var o = osBox.style.display === 'none'; osBox.style.display = o ? 'block' : 'none';
+      if (o) [mpBox, slBox, psBox, ltBox, pdBox].forEach(function (x) { if (x) x.style.display = 'none'; });
+    });
+    osQ('close').addEventListener('click', shut); upLink(osBox);
     var l = osLast(); if (l.err || l.text) osSay(l.err || l.text, l.err ? '#b91c1c' : '#111');
     osLook();
   }
