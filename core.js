@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.16
+// @version      5.17
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -80,7 +80,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.16';
+  var VERSION = '5.17';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -3174,6 +3174,8 @@
     return osCsv(c + OS.DATE_ROW + ':' + c).then(function (cells) {
       if (!OS.HEAD_RE.test(cells[top] || '')) throw new Error('Column ' + c + ' of the Dispatch tab is not "OSS" any more. Tell the admin.');
       out.day = osDay(cells[0] || ''); out.count = Number(cells[top - 1]) || 0;
+      // COUNTUNIQUE của sheet tính chữ hoa và chữ thường là hai mã (ph26… và PH26…) → so bằng đúng cách đếm đó, kẻo báo thiếu nhầm
+      var raw = {}; cells.slice(top + 1).forEach(function (x) { if (x) raw[x] = 1; }); out.raw = Object.keys(raw).length;
       cells.slice(top + 1).join(' ').split(/[\s,;]+/).forEach(function (x) {
         var k = osCode(x); if (!k || seen[k]) return; seen[k] = 1;
         if (OS.CODE_RE.test(k)) out.codes.push(k); else out.bad.push(k.slice(0, 40));
@@ -3228,7 +3230,7 @@
     var sh, today, res = { skip: {}, mark: 0, note: 0, had: 0 }, todo = [], noted = [], want = {};
     osSay('Reading the Dispatch tab…');
     return osFindMark().then(osSheet).then(function (s) {
-      sh = s; today = osToday(s.day); res.day = today; res.sheetDay = s.day; res.codes = s.codes.length; res.bad = s.bad; res.short = Math.max(0, s.count - s.codes.length - s.bad.length);
+      sh = s; today = osToday(s.day); res.day = today; res.sheetDay = s.day; res.codes = s.codes.length; res.bad = s.bad; res.short = Math.max(0, s.count - s.raw);
       s.look = full ? s.codes : s.codes.filter(function (c) { return !osDone[c]; }); res.looked = s.look.length; res.full = full;
       if (!s.look.length) return [];
       return osFind(s.look, function (n, all) { osSay('Looking for orders… ' + n + ' of ' + all); });
