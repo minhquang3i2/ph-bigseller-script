@@ -59,6 +59,18 @@ With helper 1.5 or newer the page gets the stickers straight from BigSeller (one
 
 Without the helper the stickers print one list at a time.
 
+## Out of stock (off)
+
+Every 2 hours the script reads the OSS column of the Dispatch tab. The orders get the mark **Hết hàng** and the note `Out of stock: 2026-12-30` in BigSeller.
+
+Works only on a computer that opened the Orders page once with `#phoos=<Google Sheet file id>` at the end. `#phoos=off` stops it. Never write the file id in this public repo.
+
+- Runs while a BigSeller Orders tab is open on that computer. **Run now** runs it at once, **Check only** counts and changes nothing.
+- Empty cells and gaps in the column do not matter. The script compares its count with the sheet's own count and warns when they differ.
+- The date is the Skip date of the Data tab. A number that is not there yet gets the day the script first saw it. A date in the note is never changed.
+- Canceled orders, shipped orders and orders of other warehouses get no mark. The script only adds marks, it never removes one.
+- If the mark is removed by hand while the number is still in the sheet, the next round adds it again.
+
 ## Test tools (hidden)
 
 Unfinished features sit together behind one button. Open the Orders page once with `#phtest=on` at the end to see **Test tools** on that computer. `#phtest=off` hides it. For developers: a feature adds itself with `ttAdd('Name', openFunction)`.
