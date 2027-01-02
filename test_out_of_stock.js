@@ -6,11 +6,12 @@ const SHEET = 'TESTSHEETID_0123456789abcdef';
 const mk = (id, x) => Object.assign({ id, trackingNo: 'TRACK000' + id, packageNo: 'BSPK' + id, platformOrderId: 'ORDER' + id, state: 'processing', viewStatus: 'To Ship', warehouseId: 22168, inCancel: null, labelList: [], orderRemarksList: [], orderItemList: [], itemTotalNum: 1 }, x);
 const fresh = () => [mk(1), mk(2, { state: 'voided' }), mk(3, { state: 'new' }), mk(4, { state: 'canceled' }), mk(5, { state: 'shipped' }), mk(14, { state: 'voided', inCancel: 'Canceled' }), mk(6, { inCancel: 1 }), mk(7, { warehouseId: 9 }),
   mk(8, { labelList: [{ id: 2315, title: 'Hết hàng' }], orderRemarksList: [{ remaType: 2, content: 'Out of stock: 2026-12-01' }] }), mk(9, { labelList: [{ id: 1606, title: 'BULK ORDER 2' }], orderRemarksList: [{ remaType: 2, content: 'SL-1 | Packer: X' }] }), mk(10), mk(11)];
+const dmy = d => new Date(Date.now() + 288e5 + d * 864e5).toISOString().slice(0, 10).split('-').reverse().join('/');
+let sheetDay = dmy(0);
 let db = fresh(), head = [[14], ['OSS']], count = 0, lose = false, signedOut = false;
 const many = Array.from({ length: 620 }, (_, i) => mk(1000 + i, { trackingNo: 'MANY' + (1000 + i) }));
 // ô trống xen giữa, cách dòng, trùng, chữ thường, dấu cách thừa, ô không phải mã
 let col = ['TRACK0001', null, '', 'track0002 ', 'TRACK0003', null, null, null, 'TRACK0001', 'TRACK0004', 'TRACK0005', 'TRACK00014', 'TRACK0006', 'TRACK0007', null, 'TRACK0008', 'TRACK0009', ' TRACK00010', 'NOTFOUND99', 'hello', null, null, 'TRACK00011'];
-const dates = [['Skip it', null], ['TRACK0001', 'Date(2026,11,30)'], ['track0001', 'Date(2026,11,28)'], ['TRACK0009', 'Date(2026,11,29)'], ['0', null]];
 const labels = [], notes = [], other = [], finds = [];
 (async () => {
   const b = await chromium.launch(), ctx = await b.newContext(); let fail = 0, errs = 0;
@@ -18,10 +19,8 @@ const labels = [], notes = [], other = [], finds = [];
   await ctx.route('**/*', r => {
     const u = r.request().url(), json = o => r.fulfill({ contentType: 'application/json', body: JSON.stringify(o) });
     if (/docs\.google\.com/.test(u)) {
-      if (/export/.test(u)) return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/csv', body: head.map(x => x[0]).concat(col.map(x => x == null ? '' : x)).join('\r\n') });
-      const rows = dates;
-      if (!u.includes(SHEET)) other.push(u);
-      return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/javascript', body: '/*O_o*/\ngoogle.visualization.Query.setResponse(' + JSON.stringify({ status: 'ok', table: { cols: [], rows: rows.map(c => ({ c: c.map(v => v == null ? null : { v }) })) } }) + ');' });
+      if (/export/.test(u) && u.includes(SHEET) && /range=AL3:AL$/.test(u)) return r.fulfill({ headers: { 'access-control-allow-origin': '*' }, contentType: 'text/csv', body: [sheetDay, '', ''].concat(head.map(x => x[0])).concat(col.map(x => x == null ? '' : x)).join('\r\n') });
+      other.push(u); return r.abort();
     }
     if (!/\/api\//.test(u)) return r.fulfill({ contentType: 'text/html; charset=utf-8', body: '<html><body>Orders</body></html>' });
     if (/getLables/.test(u)) return json({ code: 0, data: signedOut ? [] : [{ id: 212, title: 'OOS', status: false }, { id: 2315, title: 'Hết hàng', status: true }] });
@@ -43,9 +42,9 @@ const labels = [], notes = [], other = [], finds = [];
   check('tự chạy, đúng đơn', labels.map(l => l.orderIdsStr).join() === '1,2,3,6,9,10,11', labels.map(l => l.orderIdsStr).join(';'));
   check('đúng ký hiệu, chỉ thêm', labels.every(l => l.lableIdStr === '2315' && l.type === 'add'));
   const note = id => (db.find(x => x.id === id).orderRemarksList[0] || {}).content || '', today = new Date(Date.now() + 288e5).toISOString().slice(0, 10);
-  check('ngày sớm nhất trong tab Data', note(1) === 'Out of stock: 2026-12-28', note(1));
-  check('chưa có ngày trong sheet: ngày hôm nay', note(2) === 'Out of stock: ' + today, note(2));
-  check('giữ ghi chú cũ', note(9) === 'SL-1 | Packer: X | Out of stock: 2026-12-29', note(9));
+  check('ngày của ô AL3, không đọc tab Data', note(1) === 'Out of stock: ' + today, note(1));
+  check('mã khác cũng cùng ngày', note(2) === 'Out of stock: ' + today, note(2));
+  check('giữ ghi chú cũ', note(9) === 'SL-1 | Packer: X | Out of stock: ' + today, note(9));
   check('ngày đã ghi không đổi', note(8) === 'Out of stock: 2026-12-01'); check('huỷ, đã giao, kho khác không bị ghi', [4, 5, 7, 14].every(i => !note(i) && !db.find(x => x.id === i).labelList.length));
   check('báo đủ: 12 mã, không thấy, ô lạ', /^13 tracking/m.test(t) && /7 orders marked now, 1 had/.test(t) && /NOTFOUND99/.test(t) && /HELLO/.test(t) && !/WARNING/.test(t));
   let n = labels.length, m = notes.length; await open(); await p.waitForTimeout(1200); check('mở lại trước 15 phút: không chạy lại', labels.length === n && notes.length === m);
@@ -61,7 +60,9 @@ const labels = [], notes = [], other = [], finds = [];
   head = [[702], ['OSS']]; await p.click(btn); await p.click('[data-os="look"]'); await idle(); check('sheet đếm nhiều hơn: báo', /WARNING: the sheet counts 67 more/.test(await msg()));
   head = [[1], ['Cancelled']]; n = labels.length; await p.click('[data-os="run"]'); await idle(); check('cột bị dời: dừng, không ghi', /Stopped\..*OSS/.test(await msg()) && labels.length === n);
   head = [[636], ['OSS']]; db.push(mk(12)); col.push('TRACK00012'); lose = true; await p.click('[data-os="run"]'); await idle(); lose = false; check('ký hiệu không giữ được: báo', /WARNING: 1 orders did not keep the mark/.test(await msg()));
-  signedOut = true; await open(); await p.click(btn); await p.click('[data-os="run"]'); await idle(); check('hết đăng nhập: dừng', /not signed in/.test(await msg())); signedOut = false;
+  // ô ngày sai hoặc để ngày cũ: vẫn đánh dấu, dùng ngày Manila và báo; ngày đã ghi vẫn giữ
+  for (const bad of ['', dmy(-9), dmy(3)]) { const id = 20 + db.length; db.push(mk(id)); col.push('TRACK000' + id); head = [[head[0][0] + 1], ['OSS']]; sheetDay = bad; const keep = note(8); await p.click('[data-os="run"]'); await idle(); check('ô ngày «' + bad + '»: dùng hôm nay, có báo', note(id) === 'Out of stock: ' + today && note(8) === keep && /WARNING: the date in cell C2/.test(await msg()), note(id)); }
+  sheetDay = dmy(0); signedOut = true; await open(); await p.click(btn); await p.click('[data-os="run"]'); await idle(); check('hết đăng nhập: dừng', /not signed in/.test(await msg())); signedOut = false;
   await open('#phoos=off'); check('link tắt', !(await p.$(btn)));
   check('repo không có mã file thật', !/1sfPgIEION/.test(SRC)); check('không gọi gì khác', !other.length, other.join()); check('không lỗi trang', !errs);
   console.log(fail ? 'FAIL ' + fail : 'PASS ALL'); await b.close(); process.exit(fail ? 1 : 0);

@@ -68,7 +68,7 @@ Works only on a computer that opened the Orders page once with `#phoos=<Google S
 - Every 15 minutes it looks up only the numbers that are new in the column, every 2 hours the whole column.
 - Runs while a BigSeller Orders tab is open on that computer. **Run now** runs it at once, **Check only** counts and changes nothing.
 - Empty cells and gaps in the column do not matter. The script compares its count with the sheet's own count and warns when they differ.
-- The date is the Skip date of the Data tab. A number that is not there yet gets the day the script first saw it. A date in the note is never changed.
+- The date is the date of the Dispatch tab (cell AL3, it follows C2) when the script first sees the number. A date in the note is never changed, also when the number stays or comes back on a later day. If C2 is not today, the script uses today's date (Manila) and says so.
 - Canceled orders, shipped orders and orders of other warehouses get no mark. The script only adds marks, it never removes one.
 - If the mark is removed by hand while the number is still in the sheet, the next round adds it again.
 

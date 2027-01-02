@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.14
+// @version      5.15
 // @description  Mark printed, sort alarm and summary list for the PH warehouse. Checks for a new version every 5 minutes.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -20,12 +20,12 @@
 (function () {
   'use strict';
   if (window.__phmpLoader) return;
-  window.__phmpLoader = '5.14';
+  window.__phmpLoader = '5.15';
   function idle() { try { return typeof window.__phmpIdle === 'function' ? !!window.__phmpIdle() : true; } catch (e) { return false; } }
 
   var B = { RAW: 'https://raw.githubusercontent.com/minhquang3i2/ph-bigseller-script/main/core.js', API: 'https://api.github.com/repos/minhquang3i2/ph-bigseller-script/contents/core.js?ref=main', EVERY_MS: 300000, KEY: 'phmp_core_v1', BAD_KEY: 'phmp_bad_v1' };
   window.__phmpBridge = B;
-  var bundled = { v: '5.14' };
+  var bundled = { v: '5.15' };
   var running = '', pending = '';
 
   function newer(a, b) {
@@ -86,7 +86,7 @@
 // ==UserScript==
 // @name         BigSeller Mark Printed (PH)
 // @namespace    bigseller-auto-counter
-// @version      5.14
+// @version      5.15
 // @description  Trang Orders > Processing: nếu ô sắp xếp KHÔNG phải «Merchant SKU» thì hiện viền ĐỎ + còi. 2.6: nút «Mark printed» dán mã vận đơn → đánh dấu đã in hàng loạt.
 // @match        https://www.bigseller.com/web/order/*
 // @match        https://bigseller.com/web/order/*
@@ -165,7 +165,7 @@
       });
     } catch (eN) { }
   })();
-  var VERSION = '5.14';
+  var VERSION = '5.15';
   var WANT_ID = 'commoditySkuSort';
   var WANT_TEXT = /^(merchant\s*sku|sku\s*hàng\s*h(ó|ó)a|sku\s*hàng\s*hoá)$/i;
   var FONT = '"Segoe UI", Roboto, Arial, sans-serif';
@@ -3227,11 +3227,13 @@
   //   Chủ dự án 02/01/2027. Bật trên từng máy bằng link riêng …/web/order/index.htm#phoos=<mã file Google Sheet>. Tắt: #phoos=off.
   //   KHÔNG ghi mã file vào đây: repo này công khai, mà file đó ai có link cũng sửa được.
   //   Đọc cả cột, bỏ qua ô trống và khoảng cách dòng; so với số đếm của chính sheet (ô ngay trên chữ OSS) để biết có sót không.
-  //   Ngày = cột «Skip date» của tab Data (kho chép sang cuối ngày); mã chưa có ở đó = ngày máy thấy lần đầu. Ngày đã ghi thì không đổi.
+  //   Ngày (5.15) = ô AL3 của chính tab Dispatch lúc quét thấy mã lần đầu. Ngày đã ghi thì không đổi, mã còn nằm đó hay nhập lại hôm sau cũng giữ ngày đầu.
+  //   Trước lấy ở tab Data: bỏ, vì chỗ đó chỉ chép từ dòng AL121 trở xuống và chép trễ vài ngày.
+  //   AL3 là ô gõ tay (theo C2): khác hôm nay (hoặc hôm qua khi chưa tới trưa) thì dùng ngày Manila của máy và báo, không dừng việc đánh dấu.
   //   Cho nhẹ: lượt 15 phút chỉ tra mã chưa xong (mới nhập, chưa thấy trong BigSeller), không có mã mới thì không gọi BigSeller. 2 giờ quét lại cả cột một lần.
   //   Chỉ THÊM ký hiệu, không gỡ. Nhiều máy cùng bật không sao: đơn có ký hiệu rồi thì bỏ qua.
   var OS = {
-    ID_KEY: 'bssg_oos_sheet', LAST_KEY: 'bssg_oos_last', TITLE: 'Hết hàng', GID: '1815286230', COL: 'AL', HEAD_ROW: 7, HEAD_RE: /^(OSS|OOS)$/i,
+    ID_KEY: 'bssg_oos_sheet', LAST_KEY: 'bssg_oos_last', TITLE: 'Hết hàng', GID: '1815286230', COL: 'AL', DATE_ROW: 3, HEAD_ROW: 7, HEAD_RE: /^(OSS|OOS)$/i,
     EVERY_MS: 900000, FULL_MS: 7200000, RETRY_MS: 300000, FIRST_MS: 20000, FIND: 500, BATCH: 50, PAUSE_MS: 1200, READ_MS: 2000, WAREHOUSE: 22168, OPEN: /^(new|processing|voided)$/,
     CODE_RE: /^(?=.*\d)[A-Z0-9-]{8,40}$/, NOTE_RE: /(?:^|\|)\s*Out of stock:\s*(\d{4}-\d\d-\d\d)\s*(?=\||$)/i, ONLY: null      // ONLY = mảng mã đơn: chỉ ghi đúng các đơn đó (lúc thử)
   };
@@ -3241,15 +3243,7 @@
   function osLast() { return ltJson(OS.LAST_KEY, {}); }
   function osQ(k) { return osBox.querySelector('[data-os="' + k + '"]'); }
   function osSay(t, c) { if (!osBox) return; osQ('msg').textContent = t; osQ('msg').style.color = c || '#111'; }
-  function osGviz(where, range, tq) {
-    var u = 'https://docs.google.com/spreadsheets/d/' + encodeURIComponent(osId()) + '/gviz/tq?tqx=out:json&headers=0&' + where + '&range=' + range + '&tq=' + encodeURIComponent(tq);
-    return fetch(u, { credentials: 'omit' }).then(function (r) { return r.text(); }).then(function (t) {
-      var j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1));
-      if (j.status === 'error' || !j.table) throw new Error('x');
-      return j.table.rows.map(function (r) { return (r.c || []).map(function (c) { return c && c.v !== null && c.v !== undefined ? c.v : ''; }); });
-    }).catch(function () { throw new Error('Cannot read the Google Sheet. Check that the link still opens.'); });
-  }
-  // Cột mã đọc bằng bản xuất CSV: đủ mọi ô, kể cả ô dạng số (gviz bỏ trống ô khác kiểu). Không bỏ dòng trống ở đây để hai ô đầu luôn là số đếm và chữ OSS.
+  // Cột mã đọc bằng bản xuất CSV: đủ mọi ô, kể cả ô dạng số (gviz bỏ trống ô khác kiểu). Không bỏ dòng trống ở đây để ô ngày, số đếm và chữ OSS luôn đúng chỗ.
   function osCsv(range) {
     return fetch('https://docs.google.com/spreadsheets/d/' + encodeURIComponent(osId()) + '/export?format=csv&gid=' + OS.GID + '&range=' + range, { credentials: 'omit' }).then(function (r) { if (!r.ok) throw new Error('x'); return r.text(); }).then(function (t) {
       if (/^\s*</.test(t)) throw new Error('x');
@@ -3258,25 +3252,23 @@
   }
   function osCode(v) { return String(v).replace(/[\s\u200b\ufeff]+/g, '').toUpperCase(); }
   function osDay(v) {
-    var m = /^Date\((\d+),(\d+),(\d+)/.exec(v); if (m) return m[1] + '-' + ('0' + (Number(m[2]) + 1)).slice(-2) + '-' + ('0' + m[3]).slice(-2);
-    m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v).trim()); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : '';
+    var m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v).trim()); return m ? m[3] + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2) : '';
   }
-  function osSheet() {      // → { codes: [mã], bad: [ô không phải mã], count: số sheet tự đếm, day: {mã: ngày} }
-    var c = OS.COL, out = { codes: [], bad: [], count: 0, day: {} }, seen = {};
-    return osCsv(c + (OS.HEAD_ROW - 1) + ':' + c).then(function (cells) {
-      if (!OS.HEAD_RE.test(cells[1] || '')) throw new Error('Column ' + c + ' of the Dispatch tab is not "OSS" any more. Tell the admin.');
-      out.count = Number(cells[0]) || 0;
-      cells.slice(2).join(' ').split(/[\s,;]+/).forEach(function (x) {
+  function osSheet() {      // → { codes: [mã], bad: [ô không phải mã], count: số sheet tự đếm, day: ngày ở ô AL3 }
+    var c = OS.COL, out = { codes: [], bad: [], count: 0, day: '' }, seen = {}, top = OS.HEAD_ROW - OS.DATE_ROW;
+    return osCsv(c + OS.DATE_ROW + ':' + c).then(function (cells) {
+      if (!OS.HEAD_RE.test(cells[top] || '')) throw new Error('Column ' + c + ' of the Dispatch tab is not "OSS" any more. Tell the admin.');
+      out.day = osDay(cells[0] || ''); out.count = Number(cells[top - 1]) || 0;
+      cells.slice(top + 1).join(' ').split(/[\s,;]+/).forEach(function (x) {
         var k = osCode(x); if (!k || seen[k]) return; seen[k] = 1;
         if (OS.CODE_RE.test(k)) out.codes.push(k); else out.bad.push(k.slice(0, 40));
       });
       return out;
     });
   }
-  function osDays(sh) {
-    return osGviz('sheet=Data', 'Z2:AA', 'select Z, AA where Z is not null and AA is not null').then(function (rows) {
-      rows.forEach(function (r) { var k = osCode(r[0]), d = osDay(r[1]); if (k && d && (!sh.day[k] || d < sh.day[k])) sh.day[k] = d; });
-    });
+  function osToday(day) {      // ngày của sheet nếu hợp lý, không thì ngày Manila
+    var now = mnl(Date.now()), today = now.slice(0, 10);
+    return day === today || (day === mnl(Date.now() - 864e5).slice(0, 10) && now.slice(11) < '12:00') ? day : today;
   }
   function osFindMark() {
     if (osMark) return Promise.resolve(osMark);
@@ -3318,13 +3310,13 @@
     return next();
   }
   function osWork(write, full) {
-    var sh, today = mnl(Date.now()).slice(0, 10), res = { skip: {}, mark: 0, note: 0, had: 0 }, todo = [], noted = [], want = {};
+    var sh, today, res = { skip: {}, mark: 0, note: 0, had: 0 }, todo = [], noted = [], want = {};
     osSay('Reading the Dispatch tab…');
     return osFindMark().then(osSheet).then(function (s) {
-      sh = s; res.codes = s.codes.length; res.bad = s.bad; res.short = Math.max(0, s.count - s.codes.length - s.bad.length);
+      sh = s; today = osToday(s.day); res.day = today; res.sheetDay = s.day; res.codes = s.codes.length; res.bad = s.bad; res.short = Math.max(0, s.count - s.codes.length - s.bad.length);
       s.look = full ? s.codes : s.codes.filter(function (c) { return !osDone[c]; }); res.looked = s.look.length; res.full = full;
       if (!s.look.length) return [];
-      return osDays(s).then(function () { return osFind(s.look, function (n, all) { osSay('Looking for orders… ' + n + ' of ' + all); }); });
+      return osFind(s.look, function (n, all) { osSay('Looking for orders… ' + n + ' of ' + all); });
     }).then(function (rows) {
       var got = {}; rows.forEach(function (r) { got[osCode(r.trackingNo)] = 1; });
       res.missing = sh.look.filter(function (c) { return !got[c]; });
@@ -3332,7 +3324,7 @@
       rows.forEach(function (r) {
         var w = osWhy(r), t; if (w) { res.skip[w] = (res.skip[w] || 0) + 1; osDone[osCode(r.trackingNo)] = 1; return; }
         if (osHas(r)) res.had++; else todo.push(r);
-        t = osText(r, sh.day[osCode(r.trackingNo)] || today); want[r.id] = t; if (t !== ltNote(r)) noted.push(r); else if (osHas(r)) osDone[osCode(r.trackingNo)] = 1;
+        t = osText(r, today); want[r.id] = t; if (t !== ltNote(r)) noted.push(r); else if (osHas(r)) osDone[osCode(r.trackingNo)] = 1;
       });
       res.todo = todo.length;
       if (!write || (!todo.length && !noted.length)) return;
@@ -3360,8 +3352,9 @@
     var s = Object.keys(r.skip).map(function (k) { return r.skip[k] + ' ' + k; });
     return [r.codes + ' tracking numbers in the OSS column' + (r.full ? '.' : ', ' + r.looked + ' of them new since the last check.'),
       write ? r.mark + ' orders marked now, ' + r.had + ' had the mark before.' : r.todo + ' orders will get the mark, ' + r.had + ' have it already.',
-      write && r.note ? r.note + ' orders got the out-of-stock date.' : '', s.length ? 'Not marked: ' + s.join(', ') + '.' : '',
+      write && r.note ? r.note + ' orders got the date ' + r.day + '.' : '', s.length ? 'Not marked: ' + s.join(', ') + '.' : '',
       r.missing.length ? 'Not found in BigSeller (' + r.missing.length + '): ' + r.missing.slice(0, 20).join(' ') : '', r.bad.length ? 'Not a tracking number (' + r.bad.length + '): ' + r.bad.slice(0, 20).join(' ') : '',
+      r.sheetDay !== r.day ? 'WARNING: the date in cell C2 of the Dispatch tab is ' + (r.sheetDay || 'empty') + '. The script used ' + r.day + '.' : '',
       r.short ? 'WARNING: the sheet counts ' + r.short + ' more than the script could read.' : '',
       r.markFail ? 'WARNING: ' + r.markFail + ' orders did not keep the mark. The next round tries again.' : '', r.noteFail ? 'WARNING: ' + r.noteFail + ' orders did not keep the date.' : ''].filter(Boolean).join('\n');
   }
